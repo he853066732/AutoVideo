@@ -1,0 +1,53 @@
+{
+  "name": "xptt-hotspot-studio",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "lint": "eslint . --ignore-pattern .next",
+    "pipeline:scan": "tsx --env-file-if-exists=.env.local scripts/scan.ts",
+    "pipeline:seed": "tsx scripts/seed.ts",
+    "scheduler": "tsx --env-file-if-exists=.env.local scripts/scheduler.ts",
+    "email:once": "tsx --env-file-if-exists=.env.local scripts/email.ts",
+    "email:cycle": "tsx --env-file-if-exists=.env.local scripts/email.ts --cycle",
+    "email:dry-run": "tsx --env-file-if-exists=.env.local scripts/email.ts --dry-run",
+    "publisher": "tsx scripts/publisher.ts",
+    "publisher:once": "tsx scripts/publisher.ts --once",
+    "publisher:dry-run": "tsx scripts/publisher.ts --dry-run",
+    "publisher:smoke": "tsx scripts/publisher-smoke.ts",
+    "publisher:login": "tsx scripts/publisher-login.ts"
+  },
+  "dependencies": {
+    "cheerio": "^1.2.0",
+    "ffmpeg-static": "^5.3.0",
+    "next": "16.3.0",
+    "nodemailer": "^9.0.5",
+    "opencc-js": "^1.4.1",
+    "playwright-core": "^1.62.1",
+    "react": "19.2.6",
+    "react-dom": "19.2.6"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.4",
+    "@next/eslint-plugin-next": "16.3.0",
+    "@types/node": "22.19.19",
+    "@types/nodemailer": "^8.0.1",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "eslint": "9.39.4",
+    "eslint-plugin-jsx-a11y": "6.10.2",
+    "eslint-plugin-react": "7.37.5",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "globals": "16.4.0",
+    "tsx": "^4.23.12",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.59.3"
+  },
+  "type": "module"
+}
