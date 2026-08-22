@@ -347,19 +347,19 @@ git commit -m "feat: expose animal production APIs"
 - Modify: `.env.example`
 - Modify: `.gitignore`
 - Modify: `README.md`
-- Test: `tests/animal-ui-copy.test.ts`
+- Test: `tests/animal-ui.test.ts`
 
 **Interfaces:**
 - Consumes: Task 6 routes and animal types.
 - Produces: top-level `production | publishing` workbench switch and animal production/publishing panels.
 
-- [ ] **Step 1: Write failing UI contract test**
+- [ ] **Step 1: Write failing UI rendering tests**
 
-Read component source and assert it exposes “制作中心”, “发布中心”, “可爱动物素材”, all four source labels, rights options, clip in/out controls, render action and animal email action. This protects required operator affordances without coupling to DOM implementation details.
+Use `react-dom/server` to render the real `AnimalVideoStudio` with a literal empty snapshot. In production mode, assert the rendered HTML exposes the import form, all four source labels, rights options and clip controls. In publishing mode, pass one rendered project and assert its real video links and email action are rendered.
 
 - [ ] **Step 2: Verify RED**
 
-Run: `node --import tsx --test tests/animal-ui-copy.test.ts`
+Run: `node --import tsx --test tests/animal-ui.test.ts`
 
 Expected: FAIL because the component does not exist.
 
@@ -369,7 +369,7 @@ Add `AnimalVideoStudio` with JSON request helpers, import form, status actions, 
 
 - [ ] **Step 4: Verify UI GREEN**
 
-Run: `node --import tsx --test tests/animal-ui-copy.test.ts`
+Run: `node --import tsx --test tests/animal-ui.test.ts`
 
 Expected: PASS.
 
@@ -402,6 +402,6 @@ Explicitly read new Chinese files with `Get-Content -Raw -Encoding UTF8`, inspec
 - [ ] **Step 8: Commit**
 
 ```powershell
-git add -- components/animal-video-studio.tsx components/studio-dashboard.tsx app/globals.css app/layout.tsx .env.example .gitignore README.md tests/animal-ui-copy.test.ts
+git add -- components/animal-video-studio.tsx components/studio-dashboard.tsx app/globals.css app/layout.tsx .env.example .gitignore README.md tests/animal-ui.test.ts
 git commit -m "feat: add animal video production workbench"
 ```
