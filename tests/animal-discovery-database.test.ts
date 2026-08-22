@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test, { after } from "node:test";
+
+import * as database from "../lib/database";
+import {
+  createAnimalDiscoverySource,
+  getAnimalCandidate,
+  importDiscoveredAnimalCandidates,
+} from "../lib/animal-video/repository";
+
+const tempDir = mkdtempSync(path.join(os.tmpdir(), "animal-discovery-database-"));
+process.env.HOTSPOT_DATABASE_PATH = path.join(tempDir, "test.db");
+
+after(() => {
+  database.closeDatabase();
+  rmSync(tempDir, { recursive: true, force: true });
+});
+
+test("重复发现同一视频只创建一个待审核候选", () => {
+  const source = createAnimalDiscoverySource({
+    platform: "youtube",
+    kind: "keyword",
+    queryOrUrl: "cute cats",
+    intervalMinutes: 60,
+    maxResults: 20,
+  });
+  const item = {
+    sourceUrl: "https://youtu.be/discovery-cat",
+    title: "Cute cat",
+    creatorName: "Cat Home",
+    discoveredAt: "2026-08-22T00:00:00.000Z",
+  };
+
+  const first = importDiscoveredAnimalCandidates(source.id, [item]);
+  const second = importDiscoveredAnimalCandidates(source.id, [{
+    ...item,
+    title: "Changed title",
+    creatorName: "Different creator",
+    discoveredAt: "2026-08-22T01:00:00.000Z",
+  }]);
+
+  assert.equal(first.inserted, 1);
+  assert.equal(second.duplicates, 1);
+  const candidate = getAnimalCandidate(first.candidateIds[0]!);
+  assert.equal(candidate?.status, "discovered_pending");
+  assert.equal(candidate?.rightsBasis, "unknown");
+  assert.equal(candidate?.title, "Cute cat");
+});

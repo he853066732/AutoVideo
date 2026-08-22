@@ -5,6 +5,11 @@ import { getDatabase } from "../database";
 import { parseAnimalSourceUrl } from "./source-url";
 import type {
   AnimalDashboardSnapshot,
+  AnimalDiscoveryKind,
+  AnimalDiscoveryRun,
+  AnimalDiscoveryRunStatus,
+  AnimalDiscoverySource,
+  AnimalDiscoverySourceStatus,
   AnimalEditProject,
   AnimalEditProjectStatus,
   AnimalEmailDelivery,
@@ -48,6 +53,27 @@ export interface CreateAnimalEditProjectInput {
     inSeconds: number;
     outSeconds: number;
   }>;
+}
+
+export interface CreateAnimalDiscoverySourceInput {
+  platform: AnimalMediaCandidate["sourcePlatform"];
+  kind: AnimalDiscoveryKind;
+  queryOrUrl: string;
+  intervalMinutes: number;
+  maxResults: number;
+  priority?: number;
+}
+
+export interface DiscoveredAnimalCandidateInput {
+  sourceUrl: string;
+  title: string;
+  creatorName: string;
+  creatorHandle?: string;
+  thumbnailUrl?: string;
+  publishedAt?: string;
+  discoveredAt?: string;
+  discoveryScore?: number;
+  discoveryMethod?: "youtube_api" | "browser";
 }
 
 function requiredText(value: string, label: string) {
@@ -100,6 +126,51 @@ function mapCandidate(row: Record<string, unknown>): AnimalMediaCandidate {
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
     asset: getAnimalAsset(id),
+    discoverySourceId: row.discovery_source_id ? String(row.discovery_source_id) : undefined,
+    discoveryMethod: row.discovery_method as AnimalMediaCandidate["discoveryMethod"],
+    discoveryScore: row.discovery_score === null || row.discovery_score === undefined
+      ? undefined
+      : Number(row.discovery_score),
+    thumbnailUrl: row.thumbnail_url ? String(row.thumbnail_url) : undefined,
+    publishedAt: row.published_at ? String(row.published_at) : undefined,
+    lastDiscoveredAt: row.last_discovered_at ? String(row.last_discovered_at) : undefined,
+    discoveryCount: row.discovery_count === null || row.discovery_count === undefined
+      ? undefined
+      : Number(row.discovery_count),
+  };
+}
+
+function mapDiscoverySource(row: Record<string, unknown>): AnimalDiscoverySource {
+  return {
+    id: String(row.id),
+    platform: row.platform as AnimalDiscoverySource["platform"],
+    kind: row.kind as AnimalDiscoveryKind,
+    queryOrUrl: String(row.query_or_url),
+    enabled: Boolean(row.enabled),
+    intervalMinutes: Number(row.interval_minutes),
+    maxResults: Number(row.max_results),
+    priority: Number(row.priority),
+    status: row.status as AnimalDiscoverySourceStatus,
+    lastCursor: row.last_cursor ? String(row.last_cursor) : undefined,
+    lastSuccessAt: row.last_success_at ? String(row.last_success_at) : undefined,
+    lastError: row.last_error ? String(row.last_error) : undefined,
+    nextRunAt: String(row.next_run_at),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+function mapDiscoveryRun(row: Record<string, unknown>): AnimalDiscoveryRun {
+  return {
+    id: String(row.id),
+    sourceId: String(row.source_id),
+    status: row.status as AnimalDiscoveryRunStatus,
+    startedAt: String(row.started_at),
+    finishedAt: row.finished_at ? String(row.finished_at) : undefined,
+    discoveredCount: Number(row.discovered_count),
+    insertedCount: Number(row.inserted_count),
+    duplicateCount: Number(row.duplicate_count),
+    lastError: row.last_error ? String(row.last_error) : undefined,
   };
 }
 
@@ -206,6 +277,149 @@ export function listAnimalCandidates(limit = 100) {
   return rows.map(mapCandidate);
 }
 
+function validDiscoveryPlatform(value: string): value is AnimalMediaCandidate["sourcePlatform"] {
+  return ["youtube", "tiktok", "douyin", "xiaohongshu"].includes(value);
+}
+
+export function createAnimalDiscoverySource(input: CreateAnimalDiscoverySourceInput) {
+  if (!validDiscoveryPlatform(input.platform)) throw new Error("发现平台无效");
+  if (input.kind !== "keyword" && input.kind !== "creator") throw new Error("发现类型无效");
+  const queryOrUrl = requiredText(input.queryOrUrl, "关键词或创作者页面");
+  if (!Number.isInteger(input.intervalMinutes) || input.intervalMinutes < 15 || input.intervalMinutes > 1440) {
+    throw new Error("扫描间隔必须在 15 到 1440 分钟之间");
+  }
+  if (!Number.isInteger(input.maxResults) || input.maxResults < 1 || input.maxResults > 20) {
+    throw new Error("单次结果数必须在 1 到 20 之间");
+  }
+  const now = new Date().toISOString();
+  const id = randomUUID();
+  getDatabase().prepare(`
+    INSERT INTO animal_discovery_sources (
+      id, platform, kind, query_or_url, interval_minutes, max_results, priority,
+      status, next_run_at, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?)
+  `).run(id, input.platform, input.kind, queryOrUrl, input.intervalMinutes, input.maxResults,
+    Number.isFinite(input.priority) ? Math.trunc(input.priority!) : 0, now, now, now);
+  return getAnimalDiscoverySource(id)!;
+}
+
+export function getAnimalDiscoverySource(id: string) {
+  const row = getDatabase().prepare("SELECT * FROM animal_discovery_sources WHERE id = ?")
+    .get(id) as Record<string, unknown> | undefined;
+  return row ? mapDiscoverySource(row) : undefined;
+}
+
+export function listAnimalDiscoverySources() {
+  const rows = getDatabase().prepare(`
+    SELECT * FROM animal_discovery_sources
+    ORDER BY enabled DESC, priority DESC, created_at DESC
+  `).all() as Record<string, unknown>[];
+  return rows.map(mapDiscoverySource);
+}
+
+export function listAnimalDiscoveryRuns(limit = 30) {
+  const rows = getDatabase().prepare(`
+    SELECT * FROM animal_discovery_runs ORDER BY started_at DESC LIMIT ?
+  `).all(limit) as Record<string, unknown>[];
+  return rows.map(mapDiscoveryRun);
+}
+
+export function startAnimalDiscoveryRun(sourceId: string) {
+  const source = getAnimalDiscoverySource(sourceId);
+  if (!source) throw new Error("自动发现来源不存在");
+  const now = new Date().toISOString();
+  const id = randomUUID();
+  getDatabase().prepare(`
+    INSERT INTO animal_discovery_runs (id, source_id, status, started_at)
+    VALUES (?, ?, 'running', ?)
+  `).run(id, sourceId, now);
+  getDatabase().prepare(`
+    UPDATE animal_discovery_sources SET status = 'running', last_error = NULL, updated_at = ? WHERE id = ?
+  `).run(now, sourceId);
+  return getDatabase().prepare("SELECT * FROM animal_discovery_runs WHERE id = ?")
+    .get(id) as Record<string, unknown>;
+}
+
+export function finishAnimalDiscoveryRun(
+  runId: string,
+  input: {
+    status: Exclude<AnimalDiscoveryRunStatus, "running">;
+    discoveredCount: number;
+    insertedCount: number;
+    duplicateCount: number;
+    lastError?: string;
+    nextCursor?: string;
+    nextRunAt: string;
+  },
+) {
+  const db = getDatabase();
+  const row = db.prepare("SELECT source_id FROM animal_discovery_runs WHERE id = ?").get(runId) as
+    | { source_id: string }
+    | undefined;
+  if (!row) throw new Error("自动发现任务不存在");
+  const now = new Date().toISOString();
+  db.prepare(`
+    UPDATE animal_discovery_runs
+    SET status = ?, finished_at = ?, discovered_count = ?, inserted_count = ?, duplicate_count = ?, last_error = ?
+    WHERE id = ?
+  `).run(input.status, now, input.discoveredCount, input.insertedCount, input.duplicateCount,
+    input.lastError ?? null, runId);
+  const sourceStatus: AnimalDiscoverySourceStatus = input.status === "paused"
+    ? "paused" : input.status === "failed" ? "failed" : "ready";
+  db.prepare(`
+    UPDATE animal_discovery_sources
+    SET status = ?, last_cursor = ?, last_success_at = CASE WHEN ? IN ('succeeded', 'partial') THEN ? ELSE last_success_at END,
+      last_error = ?, next_run_at = ?, updated_at = ?
+    WHERE id = ?
+  `).run(sourceStatus, input.nextCursor ?? null, input.status, now, input.lastError ?? null,
+    input.nextRunAt, now, row.source_id);
+  return db.prepare("SELECT * FROM animal_discovery_runs WHERE id = ?").get(runId) as Record<string, unknown>;
+}
+
+export function importDiscoveredAnimalCandidates(sourceId: string, inputs: DiscoveredAnimalCandidateInput[]) {
+  const source = getAnimalDiscoverySource(sourceId);
+  if (!source) throw new Error("自动发现来源不存在");
+  const db = getDatabase();
+  const now = new Date().toISOString();
+  const candidateIds: string[] = [];
+  let inserted = 0;
+  let duplicates = 0;
+  for (const input of inputs) {
+    const parsed = parseAnimalSourceUrl(input.sourceUrl);
+    const existing = db.prepare(`
+      SELECT * FROM animal_media_candidates WHERE source_platform = ? AND external_id = ?
+    `).get(parsed.platform, parsed.externalId) as Record<string, unknown> | undefined;
+    if (existing) {
+      duplicates += 1;
+      candidateIds.push(String(existing.id));
+      db.prepare(`
+        UPDATE animal_media_candidates
+        SET last_discovered_at = ?, discovery_count = COALESCE(discovery_count, 0) + 1,
+          discovery_score = COALESCE(?, discovery_score), updated_at = ?
+        WHERE id = ?
+      `).run(input.discoveredAt ?? now, input.discoveryScore ?? null, now, String(existing.id));
+      continue;
+    }
+    const id = randomUUID();
+    db.prepare(`
+      INSERT INTO animal_media_candidates (
+        id, source_platform, external_id, source_url, title, creator_name, creator_handle,
+        rights_basis, rights_note, status, discovery_source_id, discovery_method,
+        discovery_score, thumbnail_url, published_at, last_discovered_at, discovery_count,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'unknown', '', 'discovered_pending', ?, ?, ?, ?, ?, ?, 1, ?, ?)
+    `).run(id, parsed.platform, parsed.externalId, parsed.normalizedUrl,
+      requiredText(input.title, "素材标题"), requiredText(input.creatorName, "原作者"),
+      optionalText(input.creatorHandle) ?? null, sourceId, input.discoveryMethod ??
+      (source.platform === "youtube" ? "youtube_api" : "browser"), input.discoveryScore ?? null,
+      optionalText(input.thumbnailUrl) ?? null, optionalText(input.publishedAt) ?? null,
+      input.discoveredAt ?? now, now, now);
+    inserted += 1;
+    candidateIds.push(id);
+  }
+  return { inserted, duplicates, candidateIds };
+}
+
 export function reviewAnimalCandidate(id: string, action: "approve" | "reject") {
   const candidate = getAnimalCandidate(id);
   if (!candidate) throw new Error("动物素材候选不存在");
@@ -213,6 +427,9 @@ export function reviewAnimalCandidate(id: string, action: "approve" | "reject") 
     throw new Error("必须确认素材权利依据后才能审核通过");
   }
   if (candidate.status === "downloaded") throw new Error("已下载素材不能重新审核");
+  if (!["review_pending", "discovered_pending", "approved", "rejected", "failed"].includes(candidate.status)) {
+    throw new Error("当前状态不能审核素材");
+  }
   const status: AnimalMediaCandidateStatus = action === "approve" ? "approved" : "rejected";
   updateAnimalCandidate(id, { status, lastError: "" });
   return getAnimalCandidate(id)!;
@@ -547,5 +764,7 @@ export function getAnimalDashboardSnapshot(): AnimalDashboardSnapshot {
     candidates: listAnimalCandidates(),
     projects: listAnimalEditProjects(),
     emailDeliveries: listAnimalEmailDeliveries(),
+    discoverySources: listAnimalDiscoverySources(),
+    discoveryRuns: listAnimalDiscoveryRuns(),
   };
 }

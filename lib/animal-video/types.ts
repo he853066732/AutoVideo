@@ -4,11 +4,24 @@ export type AnimalRightsBasis = "owned" | "authorized" | "licensed" | "unknown";
 
 export type AnimalMediaCandidateStatus =
   | "review_pending"
+  | "discovered_pending"
   | "approved"
   | "downloading"
   | "downloaded"
+  | "download_action_required"
   | "rejected"
   | "failed";
+
+export type AnimalDiscoveryKind = "keyword" | "creator";
+
+export type AnimalDiscoverySourceStatus = "ready" | "running" | "paused" | "failed";
+
+export type AnimalDiscoveryRunStatus =
+  | "running"
+  | "succeeded"
+  | "partial"
+  | "failed"
+  | "paused";
 
 export type AnimalEditProjectStatus =
   | "draft"
@@ -49,6 +62,43 @@ export interface AnimalMediaCandidate {
   createdAt: string;
   updatedAt: string;
   asset?: AnimalMediaAsset;
+  discoverySourceId?: string;
+  discoveryMethod?: "manual" | "youtube_api" | "browser";
+  discoveryScore?: number;
+  thumbnailUrl?: string;
+  publishedAt?: string;
+  lastDiscoveredAt?: string;
+  discoveryCount?: number;
+}
+
+export interface AnimalDiscoverySource {
+  id: string;
+  platform: AnimalSourcePlatform;
+  kind: AnimalDiscoveryKind;
+  queryOrUrl: string;
+  enabled: boolean;
+  intervalMinutes: number;
+  maxResults: number;
+  priority: number;
+  status: AnimalDiscoverySourceStatus;
+  lastCursor?: string;
+  lastSuccessAt?: string;
+  lastError?: string;
+  nextRunAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AnimalDiscoveryRun {
+  id: string;
+  sourceId: string;
+  status: AnimalDiscoveryRunStatus;
+  startedAt: string;
+  finishedAt?: string;
+  discoveredCount: number;
+  insertedCount: number;
+  duplicateCount: number;
+  lastError?: string;
 }
 
 export interface AnimalEditProjectItem {
@@ -95,5 +145,6 @@ export interface AnimalDashboardSnapshot {
   candidates: AnimalMediaCandidate[];
   projects: AnimalEditProject[];
   emailDeliveries: AnimalEmailDelivery[];
+  discoverySources: AnimalDiscoverySource[];
+  discoveryRuns: AnimalDiscoveryRun[];
 }
-

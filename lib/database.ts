@@ -176,6 +176,13 @@ function initialize(db: DatabaseSync) {
       rights_note TEXT NOT NULL,
       status TEXT NOT NULL,
       last_error TEXT,
+      discovery_source_id TEXT,
+      discovery_method TEXT NOT NULL DEFAULT 'manual',
+      discovery_score REAL,
+      thumbnail_url TEXT,
+      published_at TEXT,
+      last_discovered_at TEXT,
+      discovery_count INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       UNIQUE(source_platform, external_id)
@@ -236,6 +243,37 @@ function initialize(db: DatabaseSync) {
       FOREIGN KEY(project_id) REFERENCES animal_edit_projects(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS animal_discovery_sources (
+      id TEXT PRIMARY KEY,
+      platform TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      query_or_url TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      interval_minutes INTEGER NOT NULL,
+      max_results INTEGER NOT NULL,
+      priority INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'ready',
+      last_cursor TEXT,
+      last_success_at TEXT,
+      last_error TEXT,
+      next_run_at TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS animal_discovery_runs (
+      id TEXT PRIMARY KEY,
+      source_id TEXT NOT NULL,
+      status TEXT NOT NULL,
+      started_at TEXT NOT NULL,
+      finished_at TEXT,
+      discovered_count INTEGER NOT NULL DEFAULT 0,
+      inserted_count INTEGER NOT NULL DEFAULT 0,
+      duplicate_count INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      FOREIGN KEY(source_id) REFERENCES animal_discovery_sources(id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS app_state (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
@@ -255,7 +293,30 @@ function initialize(db: DatabaseSync) {
       ON animal_edit_projects(status, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_animal_email_status
       ON animal_email_deliveries(status, created_at);
+    CREATE INDEX IF NOT EXISTS idx_animal_discovery_sources_due
+      ON animal_discovery_sources(enabled, next_run_at, priority DESC);
+    CREATE INDEX IF NOT EXISTS idx_animal_discovery_runs_source
+      ON animal_discovery_runs(source_id, started_at DESC);
   `);
+  const animalCandidateColumns = new Set(
+    (db.prepare("PRAGMA table_info(animal_media_candidates)").all() as { name: string }[]).map(
+      (column) => column.name,
+    ),
+  );
+  const animalCandidateMigrations: Array<[string, string]> = [
+    ["discovery_source_id", "TEXT"],
+    ["discovery_method", "TEXT NOT NULL DEFAULT 'manual'"],
+    ["discovery_score", "REAL"],
+    ["thumbnail_url", "TEXT"],
+    ["published_at", "TEXT"],
+    ["last_discovered_at", "TEXT"],
+    ["discovery_count", "INTEGER NOT NULL DEFAULT 0"],
+  ];
+  for (const [column, definition] of animalCandidateMigrations) {
+    if (!animalCandidateColumns.has(column)) {
+      db.exec(`ALTER TABLE animal_media_candidates ADD COLUMN ${column} ${definition}`);
+    }
+  }
   const sourcePostColumns = new Set(
     (db.prepare("PRAGMA table_info(source_posts)").all() as { name: string }[]).map(
       (column) => column.name,
