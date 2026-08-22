@@ -463,6 +463,80 @@ export function queueAnimalEmailDelivery(projectId: string, recipient: string) {
   return result.changes > 0;
 }
 
+export function claimNextAnimalEmailDelivery(maxAttempts = 3) {
+  const db = getDatabase();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const row = db.prepare(`
+      SELECT * FROM animal_email_deliveries
+      WHERE status IN ('queued', 'failed') AND attempt_count < ?
+      ORDER BY created_at, id LIMIT 1
+    `).get(maxAttempts) as Record<string, unknown> | undefined;
+    if (!row) {
+      db.exec("COMMIT");
+      return undefined;
+    }
+    const now = new Date().toISOString();
+    db.prepare(`
+      UPDATE animal_email_deliveries
+      SET status = 'sending', attempt_count = attempt_count + 1,
+        claimed_at = ?, updated_at = ?
+      WHERE id = ?
+    `).run(now, now, String(row.id));
+    db.prepare(`
+      UPDATE animal_edit_projects SET status = 'emailing', updated_at = ? WHERE id = ?
+    `).run(now, String(row.project_id));
+    const claimed = db.prepare(
+      "SELECT * FROM animal_email_deliveries WHERE id = ?",
+    ).get(String(row.id)) as Record<string, unknown>;
+    db.exec("COMMIT");
+    return mapEmailDelivery(claimed);
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+export function updateAnimalEmailDelivery(
+  id: string,
+  changes: Partial<Pick<
+    AnimalEmailDelivery,
+    | "status"
+    | "lastError"
+    | "landscapeMessageId"
+    | "portraitMessageId"
+    | "sentAt"
+  >>,
+) {
+  const source = {
+    status: changes.status,
+    last_error: changes.lastError,
+    landscape_message_id: changes.landscapeMessageId,
+    portrait_message_id: changes.portraitMessageId,
+    sent_at: changes.sentAt,
+  };
+  const assignments: string[] = [];
+  const values: Array<string | null> = [];
+  for (const [column, value] of Object.entries(source)) {
+    if (value === undefined) continue;
+    assignments.push(`${column} = ?`);
+    values.push(column === "last_error" && value === "" ? null : value);
+  }
+  if (assignments.length === 0) return false;
+  assignments.push("updated_at = ?");
+  values.push(new Date().toISOString());
+  const db = getDatabase();
+  const result = db.prepare(
+    `UPDATE animal_email_deliveries SET ${assignments.join(", ")} WHERE id = ?`,
+  ).run(...values, id);
+  const row = db.prepare(
+    "SELECT project_id, status FROM animal_email_deliveries WHERE id = ?",
+  ).get(id) as { project_id: string; status: AnimalEmailDeliveryStatus } | undefined;
+  if (row?.status === "sent") updateAnimalEditProject(row.project_id, { status: "emailed" });
+  if (row?.status === "failed") updateAnimalEditProject(row.project_id, { status: "rendered" });
+  return result.changes > 0;
+}
+
 export function getAnimalDashboardSnapshot(): AnimalDashboardSnapshot {
   return {
     candidates: listAnimalCandidates(),
