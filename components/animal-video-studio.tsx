@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, useTransition } from "react";
 
 import type {
   AnimalDashboardSnapshot,
+  AnimalDiscoveryKind,
   AnimalEditProject,
   AnimalMediaCandidate,
   AnimalRightsBasis,
@@ -16,6 +17,8 @@ const EMPTY_SNAPSHOT: AnimalDashboardSnapshot = {
   candidates: [],
   projects: [],
   emailDeliveries: [],
+  discoverySources: [],
+  discoveryRuns: [],
 };
 
 const PLATFORM_LABELS: Record<AnimalSourcePlatform, string> = {
@@ -27,9 +30,11 @@ const PLATFORM_LABELS: Record<AnimalSourcePlatform, string> = {
 
 const STATUS_LABELS: Record<AnimalMediaCandidate["status"], string> = {
   review_pending: "待审核",
+  discovered_pending: "自动发现候选",
   approved: "可下载",
   downloading: "下载中",
   downloaded: "已入素材库",
+  download_action_required: "需要人工获取",
   rejected: "已忽略",
   failed: "处理失败",
 };
@@ -85,6 +90,10 @@ export function AnimalVideoStudio({
   const [rightsBasis, setRightsBasis] = useState<AnimalRightsBasis>("unknown");
   const [rightsNote, setRightsNote] = useState("");
   const [projectTitle, setProjectTitle] = useState("");
+  const [discoveryPlatform, setDiscoveryPlatform] = useState<AnimalSourcePlatform>("youtube");
+  const [discoveryKind, setDiscoveryKind] = useState<AnimalDiscoveryKind>("keyword");
+  const [discoveryQuery, setDiscoveryQuery] = useState("");
+  const [discoveryInterval, setDiscoveryInterval] = useState(60);
   const [clips, setClips] = useState<Record<string, ClipSettings>>(() => Object.fromEntries(
     initialSnapshot.candidates
       .filter((candidate) => candidate.asset)
@@ -184,6 +193,24 @@ export function AnimalVideoStudio({
     ));
   });
 
+  const createDiscoverySource = () => execute("添加发现来源", async () => {
+    await requestJson("/api/animal-discovery-sources", {
+      method: "POST",
+      body: JSON.stringify({
+        platform: discoveryPlatform,
+        kind: discoveryKind,
+        queryOrUrl: discoveryQuery,
+        intervalMinutes: discoveryInterval,
+        maxResults: 10,
+      }),
+    });
+    setDiscoveryQuery("");
+  });
+
+  const runDiscoverySource = (id: string) => execute("扫描发现来源", async () => {
+    await requestJson(`/api/animal-discovery-sources/${id}/run`, { method: "POST" });
+  });
+
   const renderProject = (project: AnimalEditProject) => execute("渲染横竖成片", async () => {
     await requestJson(`/api/animal-projects/${project.id}/render`, { method: "POST" });
   });
@@ -246,6 +273,31 @@ export function AnimalVideoStudio({
           {Object.values(PLATFORM_LABELS).map((label) => <span key={label}>{label}</span>)}
         </div>
       </div>
+      <div className="animal-discovery-panel">
+        <div className="animal-import-copy">
+          <span className="section-kicker">AUTO DISCOVERY</span>
+          <h3>自动发现</h3>
+          <p>YouTube 使用官方搜索；其余平台仅从你的已登录浏览器页面读取可见链接。所有结果仍需确认授权。</p>
+        </div>
+        <form onSubmit={(event) => { event.preventDefault(); createDiscoverySource(); }}>
+          <div className="animal-form-row">
+            <label>平台<select value={discoveryPlatform} onChange={(event) => setDiscoveryPlatform(event.target.value as AnimalSourcePlatform)}>{Object.entries(PLATFORM_LABELS).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
+            <label>来源类型<select value={discoveryKind} onChange={(event) => setDiscoveryKind(event.target.value as AnimalDiscoveryKind)}><option value="keyword">关键词</option><option value="creator">创作者页/频道</option></select></label>
+          </div>
+          <div className="animal-form-row">
+            <label>{discoveryKind === "keyword" ? "关键词" : "频道 ID 或创作者页面"}<input value={discoveryQuery} maxLength={240} onChange={(event) => setDiscoveryQuery(event.target.value)} required /></label>
+            <label>扫描间隔（分钟）<input type="number" min="15" max="1440" value={discoveryInterval} onChange={(event) => setDiscoveryInterval(Number(event.target.value))} required /></label>
+          </div>
+          <button className="primary-button" type="submit" disabled={isPending}>添加发现来源</button>
+        </form>
+        <div className="animal-discovery-list">
+          {snapshot.discoverySources.map((source) => <div className="animal-discovery-source" key={source.id}>
+            <div><strong>{PLATFORM_LABELS[source.platform]} · {source.kind === "keyword" ? "关键词" : "创作者"}</strong><small>{source.queryOrUrl} · 每 {source.intervalMinutes} 分钟</small>{source.lastError && <small className="animal-error">{source.lastError}</small>}</div>
+            <button className="ghost-button" disabled={isPending || source.status === "running"} onClick={() => runDiscoverySource(source.id)}>立即扫描</button>
+          </div>)}
+          {snapshot.discoverySources.length === 0 && <small>尚未配置自动发现来源。</small>}
+        </div>
+      </div>
       <div className="animal-import-grid">
         <div className="animal-import-copy">
           <h3>从分享链接进入素材库</h3>
@@ -288,12 +340,13 @@ export function AnimalVideoStudio({
                 <p>{candidate.rightsNote || "尚未填写权利说明"}</p>
                 <a href={candidate.sourceUrl} target="_blank" rel="noreferrer">打开原始来源</a>
                 {candidate.lastError && <p className="animal-error">{candidate.lastError}</p>}
-                {candidate.status === "review_pending" && (
+                {(["review_pending", "discovered_pending"] as const).includes(candidate.status as "review_pending" | "discovered_pending") && (
                   <div className="animal-card-actions">
                     <button className="ghost-button danger" disabled={isPending} onClick={() => review(candidate, "reject")}>忽略</button>
                     <button className="primary-button" disabled={isPending || candidate.rightsBasis === "unknown"} onClick={() => review(candidate, "approve")}>确认授权并通过</button>
                   </div>
                 )}
+                {candidate.discoveryMethod && candidate.discoveryMethod !== "manual" && <small>自动发现 · {candidate.discoveryMethod === "youtube_api" ? "YouTube 官方搜索" : "浏览器页面"}</small>}
                 {(candidate.status === "approved" || candidate.status === "failed") && (
                   <button className="primary-button" disabled={isPending} onClick={() => download(candidate)}>下载并检测素材</button>
                 )}

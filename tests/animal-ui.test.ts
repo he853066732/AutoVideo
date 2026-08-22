@@ -58,6 +58,8 @@ test("制作模式真实渲染四平台导入、权利选项和片段入出点",
     candidates: [candidate],
     projects: [],
     emailDeliveries: [],
+    discoverySources: [],
+    discoveryRuns: [],
   };
   const html = renderToStaticMarkup(React.createElement(AnimalVideoStudio, {
     mode: "production",
@@ -76,6 +78,8 @@ test("制作模式真实渲染四平台导入、权利选项和片段入出点",
   assert.match(html, /入点（秒）/);
   assert.match(html, /出点（秒）/);
   assert.match(html, /创建剪辑项目/);
+  assert.match(html, /自动发现/);
+  assert.match(html, /添加发现来源/);
 });
 
 test("发布模式真实渲染动物成片链接和邮件动作", () => {
@@ -103,6 +107,8 @@ test("发布模式真实渲染动物成片链接和邮件动作", () => {
       }],
     }],
     emailDeliveries: [],
+    discoverySources: [],
+    discoveryRuns: [],
   };
   const html = renderToStaticMarkup(React.createElement(AnimalVideoStudio, {
     mode: "publishing",

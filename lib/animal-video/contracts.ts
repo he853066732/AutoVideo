@@ -1,7 +1,8 @@
 import { parseAnimalSourceUrl } from "./source-url";
-import type { AnimalRightsBasis } from "./types";
+import type { AnimalDiscoveryKind, AnimalRightsBasis, AnimalSourcePlatform } from "./types";
 
 const RIGHTS = new Set<AnimalRightsBasis>(["owned", "authorized", "licensed", "unknown"]);
+const DISCOVERY_PLATFORMS = new Set<AnimalSourcePlatform>(["youtube", "tiktok", "douyin", "xiaohongshu"]);
 
 function objectPayload(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -78,10 +79,37 @@ export function parseAnimalReviewPayload(value: unknown) {
   return { action: payload.action as "approve" | "reject" };
 }
 
+export function parseAnimalDiscoverySourcePayload(value: unknown) {
+  const payload = objectPayload(value);
+  const platform = payload.platform;
+  if (typeof platform !== "string" || !DISCOVERY_PLATFORMS.has(platform as AnimalSourcePlatform)) {
+    throw new Error("发现平台无效");
+  }
+  const kind = payload.kind;
+  if (kind !== "keyword" && kind !== "creator") throw new Error("发现类型无效");
+  const intervalMinutes = payload.intervalMinutes;
+  if (typeof intervalMinutes !== "number" || !Number.isInteger(intervalMinutes) || intervalMinutes < 15 || intervalMinutes > 1440) {
+    throw new Error("扫描间隔必须在 15 到 1440 分钟之间");
+  }
+  const maxResults = payload.maxResults;
+  if (typeof maxResults !== "number" || !Number.isInteger(maxResults) || maxResults < 1 || maxResults > 20) {
+    throw new Error("单次结果数必须在 1 到 20 之间");
+  }
+  const queryOrUrl = requiredString(payload, "queryOrUrl", "关键词或创作者页面");
+  if (queryOrUrl.length > 240) throw new Error("关键词或创作者页面不能超过 240 个字符");
+  return {
+    platform: platform as AnimalSourcePlatform,
+    kind: kind as AnimalDiscoveryKind,
+    queryOrUrl,
+    intervalMinutes,
+    maxResults,
+  };
+}
+
 export function animalApiError(error: unknown, fallbackStatus = 400) {
   const message = error instanceof Error ? error.message : String(error);
   if (/不存在/.test(message)) return { status: 404, message };
-  if (/不能为空|无效|一到五段|有效数字|有效链接|HTTPS|暂不支持|视频 ID/.test(message)) {
+  if (/不能为空|无效|一到五段|有效数字|有效链接|HTTPS|暂不支持|视频 ID|扫描间隔|单次结果数|不能超过/.test(message)) {
     return { status: 400, message };
   }
   if (/审核通过|权利依据|当前状态|不能|只有|重复/.test(message)) {

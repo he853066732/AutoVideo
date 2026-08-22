@@ -146,6 +146,14 @@ a { color: inherit; }
 .source-chip-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; }
 .source-chip-row span { padding: 6px 10px; border: 1px solid #c8c5ba; border-radius: 999px; color: var(--muted); font-size: 10px; font-weight: 800; background: var(--panel); }
 .animal-import-grid { display: grid; grid-template-columns: minmax(260px,.72fr) minmax(0,1.28fr); gap: 32px; padding: 28px; border-bottom: 1px solid var(--line); }
+.animal-discovery-panel { display: grid; grid-template-columns: minmax(220px,.6fr) minmax(280px,1fr); gap: 24px; padding: 24px 28px; border-bottom: 1px solid var(--line); background: #fffaf3; }
+.animal-discovery-panel form { display: grid; gap: 12px; }
+.animal-discovery-panel label { display: grid; gap: 6px; color: var(--muted); font-size: 10px; font-weight: 800; letter-spacing: .3px; }
+.animal-discovery-panel input, .animal-discovery-panel select { width: 100%; border: 1px solid var(--line); border-radius: 11px; outline: 0; background: white; color: var(--ink); padding: 10px 12px; }
+.animal-discovery-list { grid-column: 1 / -1; display: grid; gap: 8px; }
+.animal-discovery-source { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: white; }
+.animal-discovery-source div { display: grid; gap: 4px; min-width: 0; }
+.animal-discovery-source small { color: var(--muted); overflow-wrap: anywhere; }
 .animal-import-copy h3 { margin: 0 0 10px; font-family: Georgia,"Microsoft YaHei",serif; font-size: 29px; }
 .animal-import-copy > p { color: var(--muted); font-size: 13px; line-height: 1.75; }
 .animal-notice { margin-top: 22px; padding: 13px 15px; border-left: 3px solid var(--accent); background: #f0ede4; color: var(--muted); font-size: 12px; line-height: 1.6; }
@@ -226,6 +234,7 @@ a { color: inherit; }
   .publishing-intro { min-height: auto; align-items: flex-start; flex-direction: column; padding-top: 38px; }
   .publishing-intro h1 { font-size: 40px; letter-spacing: -2px; }
   .animal-import-grid { grid-template-columns: 1fr; padding: 20px; }
+  .animal-discovery-panel { grid-template-columns: 1fr; padding: 20px; }
   .animal-form-row { grid-template-columns: 1fr; }
   .animal-candidate-list { padding: 12px; }
   .animal-candidate-card { grid-template-columns: 1fr; }
