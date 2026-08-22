@@ -1,6 +1,15 @@
-# 拾光台：PTT 全站热点工作台
+# 拾光台：视频制作与交付工作台
 
-本地运行的 PTT 热点成片工作流。定时发现 PTT 官方热门页中的全部活跃看板，完成热点评分、合规初筛、截图、背景音乐、横竖双版视频生成，并把成片发送到指定邮箱。X 代码和历史数据保留，但默认完全阻断。
+本地运行的视频生产工作流，分为“制作中心”和“发布中心”。制作中心保留原有 PTT 热点成片流程，并新增可爱动物素材的授权登记、下载、片段剪辑和横竖双版合成；发布中心第一版仍用邮件交付。X 代码和历史数据保留，但默认完全阻断。
+
+## 第一版新增：可爱动物视频
+
+- 来源：支持粘贴 YouTube、TikTok、抖音和小红书的标准链接或分享短链接。
+- 权利门槛：每条素材必须记录“本人拥有、作者授权、许可素材”之一；权利依据未知时不能审核和下载。
+- 素材处理：审核通过后由 `yt-dlp` 下载单条视频，再用 `ffprobe` 校验视频流、时长、尺寸和声音，并用 SHA-256 拦截重复文件。
+- 剪辑：一次选择 1～5 段，逐段设置入点和出点，总时长不超过 60 秒。模板 `animal_compilation_v1` 会输出 1920×1080 横版和 1080×1920 竖版；竖版使用模糊背景并将原画等比居中，不强行裁掉动物主体。
+- 来源留档：每个项目同时生成 `sources.json`，记录原作者、原链接、平台和授权说明。
+- 交付：横版与竖版仍分两封邮件发送，来源清单随邮件附带。发布中心只负责交付，不自动登录或操作社交平台账号。
 
 ## 当前范围
 
@@ -24,7 +33,16 @@ Copy-Item -LiteralPath .env.example -Destination .env.local
 npm.cmd run dev
 ```
 
-打开 `http://localhost:3000`。PTT 可实时采集；X 默认关闭，不影响 PTT 工作流。
+安装动物素材下载器（首次使用动物视频功能时需要）：
+
+```powershell
+py -m pip install --upgrade yt-dlp
+yt-dlp --version
+```
+
+默认从 `PATH` 调用 `yt-dlp`。如果可执行文件不在 `PATH`，请把绝对路径写入 `.env.local` 的 `MEDIA_DOWNLOADER_PATH`。部分平台可能要求登录态；只对你有权使用的素材导出 Netscape 格式 cookies，并通过 `MEDIA_DOWNLOADER_COOKIES_PATH` 指向该文件。cookies、授权证明和下载素材都不要提交到版本库。
+
+打开 `http://localhost:3000`，顶部可以切换制作中心和发布中心。PTT 可实时采集；X 默认关闭，不影响 PTT 或动物视频工作流。
 
 ## 配置 QQ 邮箱
 
@@ -85,6 +103,9 @@ npm.cmd run email:cycle   # 立即扫描、选择、成片并投递一次
 - `EMAIL_SMTP_USER`：发件邮箱，默认同样为 `853066732@qq.com`。
 - `EMAIL_SMTP_AUTH_CODE`：QQ 邮箱 SMTP 授权码；缺少时不渲染、不发送。
 - `EMAIL_MAX_ATTACHMENT_MB`：单封邮件的原始附件上限，默认 `18`MB，为邮件编码膨胀预留空间。
+- `MEDIA_DOWNLOADER_PATH`：动物素材下载器命令或绝对路径，默认 `yt-dlp`。
+- `MEDIA_DOWNLOADER_COOKIES_PATH`：可选的 Netscape cookies 文件，仅用于你已获权使用且需要登录态的素材。
+- `FFPROBE_PATH`：可选的 `ffprobe` 可执行文件；留空使用项目依赖自带版本。
 
 每页时长会按可读字符数和内容条数独立计算，并限制在对应的最短、最长时间内，再向上取整到 `0.5` 秒。横竖版会根据各自的评论分页分别生成时间线；若首屏与全部评论页的首选时长合计超过 5 分钟，各页会按原有阅读时间比例统一压缩，最终成片不会超过 `VIDEO_MAX_SECONDS`，也不会超过 300 秒。
 - 评论热度使用五项加权：评论总数 30%、评论人数 25%、增长速度 25%、平均长度 10%、低重复度 10%，结果限制在 0～99。
@@ -100,6 +121,8 @@ npm.cmd run email:cycle   # 立即扫描、选择、成片并投递一次
 ## 数据与产物
 
 - 本地状态：`data/hotspot-studio.db`
+- 动物原始素材：`data/animal-media/<候选ID>/`（已忽略，不进入 Git）。
+- 动物横竖成片、首帧和来源清单：`public/generated/animal/<项目ID>/`。
 - 成片与视频首屏：`public/generated/<候选ID>/`
 - 邮件投递状态：数据库中的 `email_deliveries` 表。
 - 旧三平台上传包与浏览器登录会话仍保留在 `exports/` 和 `data/browser-profiles/`，但定时器不再使用。

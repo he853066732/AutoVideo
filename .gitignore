@@ -35,6 +35,7 @@ yarn-error.log*
 # local application state and generated media
 /data/*.db*
 /data/browser-profiles/
+/data/animal-media/
 /data/publication-artifacts/
 /data/formal-flow-test/
 /public/generated/

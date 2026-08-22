@@ -123,9 +123,9 @@ function mapEmailDelivery(row: Record<string, unknown>): AnimalEmailDelivery {
 }
 
 function normalizeAssetPath(value: string) {
-  const root = path.resolve(process.cwd());
-  const assetRoot = path.resolve(root, "data", "animal-media");
-  const resolved = path.resolve(root, value);
+  const root = process.cwd();
+  const assetRoot = path.join(/* turbopackIgnore: true */ root, "data", "animal-media");
+  const resolved = path.resolve(/* turbopackIgnore: true */ root, value);
   const relativeToAssetRoot = path.relative(assetRoot, resolved);
   if (relativeToAssetRoot.startsWith("..") || path.isAbsolute(relativeToAssetRoot)) {
     throw new Error("动物素材路径必须位于 data/animal-media 目录内");
@@ -136,9 +136,14 @@ function normalizeAssetPath(value: string) {
 function normalizeGeneratedPath(value: string) {
   const slashValue = value.replaceAll("\\", "/");
   if (/^\/generated\/animal\/[^/]+\/[^/]+$/.test(slashValue)) return slashValue;
-  const root = path.resolve(process.cwd());
-  const generatedRoot = path.resolve(root, "public", "generated", "animal");
-  const resolved = path.resolve(root, value);
+  const root = process.cwd();
+  const generatedRoot = path.join(
+    /* turbopackIgnore: true */ root,
+    "public",
+    "generated",
+    "animal",
+  );
+  const resolved = path.resolve(/* turbopackIgnore: true */ root, value);
   const relativeToGeneratedRoot = path.relative(generatedRoot, resolved);
   if (relativeToGeneratedRoot.startsWith("..") || path.isAbsolute(relativeToGeneratedRoot)) {
     throw new Error("动物成片路径必须位于 public/generated/animal 目录内");

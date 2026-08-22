@@ -5,6 +5,7 @@ import Image from "next/image";
 
 import { topicDisplayName } from "../lib/topic";
 import type { Candidate, CandidateStatus, DashboardSnapshot, EmailDeliveryStatus } from "../lib/types";
+import { AnimalVideoStudio } from "./animal-video-studio";
 
 const statusCopy: Record<CandidateStatus, string> = {
   review_pending: "待审核",
@@ -56,6 +57,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 export function StudioDashboard({ initialData }: { initialData: DashboardSnapshot }) {
   const [data, setData] = useState(initialData);
+  const [workspace, setWorkspace] = useState<"production" | "publishing">("production");
   const [selectedId, setSelectedId] = useState(initialData.candidates[0]?.id ?? "");
   const [tab, setTab] = useState<"all" | "pending" | "ready" | "published">("all");
   const [query, setQuery] = useState("");
@@ -147,6 +149,10 @@ export function StudioDashboard({ initialData }: { initialData: DashboardSnapsho
           <span className="brand-mark">拾</span>
           <div><strong>拾光台</strong><small>HOTSPOT STUDIO</small></div>
         </div>
+        <nav className="workspace-switch" aria-label="工作台区域">
+          <button className={workspace === "production" ? "active" : ""} onClick={() => setWorkspace("production")}>制作中心</button>
+          <button className={workspace === "publishing" ? "active" : ""} onClick={() => setWorkspace("publishing")}>发布中心</button>
+        </nav>
         <div className="topbar-status">
           <span className={`mode-dot ${data.mode}`} />
           {data.mode === "live" ? "实时模式" : "演示模式"}
@@ -155,6 +161,8 @@ export function StudioDashboard({ initialData }: { initialData: DashboardSnapsho
         </div>
       </header>
 
+      {workspace === "production" ? (
+        <>
       <section className="command-deck">
         <div className="command-copy">
           <span className="section-kicker">全站热门看板 / PTT</span>
@@ -283,6 +291,15 @@ export function StudioDashboard({ initialData }: { initialData: DashboardSnapsho
         </aside>
       </section>
 
+      <AnimalVideoStudio mode="production" />
+        </>
+      ) : (
+        <>
+      <section className="publishing-intro">
+        <div><span className="section-kicker">DELIVERY CENTER</span><h1>发布先统一收口到邮箱。</h1></div>
+        <p>横版、竖版和素材来源清单都从这里交付。平台发布暂不自动操作账号。</p>
+      </section>
+
       <section className="publication-panel">
         <div className="panel-heading compact"><div><span className="section-kicker">EMAIL DELIVERY</span><h2>邮件投递中心</h2></div><p>横竖分信 · 失败重试 · 已发送不重复</p></div>
         <div className="publication-grid">
@@ -291,6 +308,9 @@ export function StudioDashboard({ initialData }: { initialData: DashboardSnapsho
           <article><span>附件策略</span><strong>2 封</strong><p>横版与竖版分开发送</p><small>单封附件安全上限 18MB</small></article>
         </div>
       </section>
+      <AnimalVideoStudio mode="publishing" />
+        </>
+      )}
     </main>
   );
 }

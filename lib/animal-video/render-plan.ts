@@ -45,7 +45,7 @@ export function buildAnimalRenderPlan(
       "-t",
       numberText(duration),
       "-i",
-      path.resolve(process.cwd(), item.asset.localPath),
+      path.resolve(/* turbopackIgnore: true */ process.cwd(), item.asset.localPath),
     );
     filters.push(
       `[${index}:v]fps=30,trim=duration=${numberText(duration)},setpts=PTS-STARTPTS,split=2[bg${index}][fg${index}]`,
