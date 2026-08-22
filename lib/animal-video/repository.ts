@@ -324,6 +324,31 @@ export function listAnimalDiscoveryRuns(limit = 30) {
   return rows.map(mapDiscoveryRun);
 }
 
+export function claimNextAnimalDiscoverySource(now = new Date().toISOString()) {
+  const db = getDatabase();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const row = db.prepare(`
+      SELECT * FROM animal_discovery_sources
+      WHERE enabled = 1 AND status <> 'running' AND next_run_at <= ?
+      ORDER BY priority DESC, next_run_at, created_at LIMIT 1
+    `).get(now) as Record<string, unknown> | undefined;
+    if (!row) {
+      db.exec("COMMIT");
+      return undefined;
+    }
+    db.prepare(`UPDATE animal_discovery_sources SET status = 'running', updated_at = ? WHERE id = ?`)
+      .run(now, String(row.id));
+    const claimed = db.prepare("SELECT * FROM animal_discovery_sources WHERE id = ?")
+      .get(String(row.id)) as Record<string, unknown>;
+    db.exec("COMMIT");
+    return mapDiscoverySource(claimed);
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
 export function startAnimalDiscoveryRun(sourceId: string) {
   const source = getAnimalDiscoverySource(sourceId);
   if (!source) throw new Error("自动发现来源不存在");
@@ -373,7 +398,8 @@ export function finishAnimalDiscoveryRun(
     WHERE id = ?
   `).run(sourceStatus, input.nextCursor ?? null, input.status, now, input.lastError ?? null,
     input.nextRunAt, now, row.source_id);
-  return db.prepare("SELECT * FROM animal_discovery_runs WHERE id = ?").get(runId) as Record<string, unknown>;
+  const finished = db.prepare("SELECT * FROM animal_discovery_runs WHERE id = ?").get(runId) as Record<string, unknown>;
+  return mapDiscoveryRun(finished);
 }
 
 export function importDiscoveredAnimalCandidates(sourceId: string, inputs: DiscoveredAnimalCandidateInput[]) {
