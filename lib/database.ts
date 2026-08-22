@@ -164,6 +164,78 @@ function initialize(db: DatabaseSync) {
       FOREIGN KEY(candidate_id) REFERENCES source_posts(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS animal_media_candidates (
+      id TEXT PRIMARY KEY,
+      source_platform TEXT NOT NULL,
+      external_id TEXT NOT NULL,
+      source_url TEXT NOT NULL,
+      title TEXT NOT NULL,
+      creator_name TEXT NOT NULL,
+      creator_handle TEXT,
+      rights_basis TEXT NOT NULL,
+      rights_note TEXT NOT NULL,
+      status TEXT NOT NULL,
+      last_error TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(source_platform, external_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS animal_media_assets (
+      id TEXT PRIMARY KEY,
+      candidate_id TEXT NOT NULL UNIQUE,
+      local_path TEXT NOT NULL,
+      sha256 TEXT NOT NULL UNIQUE,
+      duration_seconds REAL NOT NULL,
+      width INTEGER NOT NULL,
+      height INTEGER NOT NULL,
+      has_audio INTEGER NOT NULL,
+      file_size_bytes INTEGER NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY(candidate_id) REFERENCES animal_media_candidates(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS animal_edit_projects (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      status TEXT NOT NULL,
+      landscape_video_path TEXT,
+      portrait_video_path TEXT,
+      landscape_cover_path TEXT,
+      portrait_cover_path TEXT,
+      source_manifest_path TEXT,
+      last_error TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS animal_edit_project_items (
+      project_id TEXT NOT NULL,
+      candidate_id TEXT NOT NULL,
+      sort_order INTEGER NOT NULL,
+      in_seconds REAL NOT NULL,
+      out_seconds REAL NOT NULL,
+      PRIMARY KEY(project_id, sort_order),
+      FOREIGN KEY(project_id) REFERENCES animal_edit_projects(id) ON DELETE CASCADE,
+      FOREIGN KEY(candidate_id) REFERENCES animal_media_candidates(id) ON DELETE RESTRICT
+    );
+
+    CREATE TABLE IF NOT EXISTS animal_email_deliveries (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL UNIQUE,
+      recipient TEXT NOT NULL,
+      status TEXT NOT NULL,
+      attempt_count INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      landscape_message_id TEXT,
+      portrait_message_id TEXT,
+      claimed_at TEXT,
+      sent_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY(project_id) REFERENCES animal_edit_projects(id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS app_state (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
@@ -177,6 +249,12 @@ function initialize(db: DatabaseSync) {
       ON publications(candidate_id);
     CREATE INDEX IF NOT EXISTS idx_email_deliveries_status
       ON email_deliveries(status, created_at);
+    CREATE INDEX IF NOT EXISTS idx_animal_candidates_status
+      ON animal_media_candidates(status, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_animal_projects_status
+      ON animal_edit_projects(status, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_animal_email_status
+      ON animal_email_deliveries(status, created_at);
   `);
   const sourcePostColumns = new Set(
     (db.prepare("PRAGMA table_info(source_posts)").all() as { name: string }[]).map(

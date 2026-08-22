@@ -1,0 +1,472 @@
+import { randomUUID } from "node:crypto";
+import path from "node:path";
+
+import { getDatabase } from "../database";
+import { parseAnimalSourceUrl } from "./source-url";
+import type {
+  AnimalDashboardSnapshot,
+  AnimalEditProject,
+  AnimalEditProjectStatus,
+  AnimalEmailDelivery,
+  AnimalEmailDeliveryStatus,
+  AnimalMediaAsset,
+  AnimalMediaCandidate,
+  AnimalMediaCandidateStatus,
+  AnimalRightsBasis,
+} from "./types";
+
+const ALLOWED_RIGHTS = new Set<AnimalRightsBasis>([
+  "owned",
+  "authorized",
+  "licensed",
+  "unknown",
+]);
+
+export interface ImportAnimalCandidateInput {
+  sourceUrl: string;
+  title: string;
+  creatorName: string;
+  creatorHandle?: string;
+  rightsBasis: AnimalRightsBasis;
+  rightsNote: string;
+}
+
+export interface RecordAnimalAssetInput {
+  localPath: string;
+  sha256: string;
+  durationSeconds: number;
+  width: number;
+  height: number;
+  hasAudio: boolean;
+  fileSizeBytes: number;
+}
+
+export interface CreateAnimalEditProjectInput {
+  title: string;
+  items: Array<{
+    candidateId: string;
+    inSeconds: number;
+    outSeconds: number;
+  }>;
+}
+
+function requiredText(value: string, label: string) {
+  const trimmed = value.trim();
+  if (!trimmed) throw new Error(`${label}不能为空`);
+  return trimmed;
+}
+
+function optionalText(value?: string) {
+  const trimmed = value?.trim();
+  return trimmed || undefined;
+}
+
+function mapAsset(row: Record<string, unknown>): AnimalMediaAsset {
+  return {
+    id: String(row.id),
+    candidateId: String(row.candidate_id),
+    localPath: String(row.local_path),
+    sha256: String(row.sha256),
+    durationSeconds: Number(row.duration_seconds),
+    width: Number(row.width),
+    height: Number(row.height),
+    hasAudio: Boolean(row.has_audio),
+    fileSizeBytes: Number(row.file_size_bytes),
+    createdAt: String(row.created_at),
+  };
+}
+
+function getAnimalAsset(candidateId: string) {
+  const row = getDatabase().prepare(
+    "SELECT * FROM animal_media_assets WHERE candidate_id = ?",
+  ).get(candidateId) as Record<string, unknown> | undefined;
+  return row ? mapAsset(row) : undefined;
+}
+
+function mapCandidate(row: Record<string, unknown>): AnimalMediaCandidate {
+  const id = String(row.id);
+  return {
+    id,
+    sourcePlatform: row.source_platform as AnimalMediaCandidate["sourcePlatform"],
+    externalId: String(row.external_id),
+    sourceUrl: String(row.source_url),
+    title: String(row.title),
+    creatorName: String(row.creator_name),
+    creatorHandle: row.creator_handle ? String(row.creator_handle) : undefined,
+    rightsBasis: row.rights_basis as AnimalRightsBasis,
+    rightsNote: String(row.rights_note),
+    status: row.status as AnimalMediaCandidateStatus,
+    lastError: row.last_error ? String(row.last_error) : undefined,
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+    asset: getAnimalAsset(id),
+  };
+}
+
+function mapEmailDelivery(row: Record<string, unknown>): AnimalEmailDelivery {
+  return {
+    id: String(row.id),
+    projectId: String(row.project_id),
+    recipient: String(row.recipient),
+    status: row.status as AnimalEmailDeliveryStatus,
+    attemptCount: Number(row.attempt_count),
+    lastError: row.last_error ? String(row.last_error) : undefined,
+    landscapeMessageId: row.landscape_message_id
+      ? String(row.landscape_message_id)
+      : undefined,
+    portraitMessageId: row.portrait_message_id ? String(row.portrait_message_id) : undefined,
+    claimedAt: row.claimed_at ? String(row.claimed_at) : undefined,
+    sentAt: row.sent_at ? String(row.sent_at) : undefined,
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+function normalizeAssetPath(value: string) {
+  const root = path.resolve(process.cwd());
+  const assetRoot = path.resolve(root, "data", "animal-media");
+  const resolved = path.resolve(root, value);
+  const relativeToAssetRoot = path.relative(assetRoot, resolved);
+  if (relativeToAssetRoot.startsWith("..") || path.isAbsolute(relativeToAssetRoot)) {
+    throw new Error("动物素材路径必须位于 data/animal-media 目录内");
+  }
+  return path.relative(root, resolved).split(path.sep).join("/");
+}
+
+function normalizeGeneratedPath(value: string) {
+  const slashValue = value.replaceAll("\\", "/");
+  if (/^\/generated\/animal\/[^/]+\/[^/]+$/.test(slashValue)) return slashValue;
+  const root = path.resolve(process.cwd());
+  const generatedRoot = path.resolve(root, "public", "generated", "animal");
+  const resolved = path.resolve(root, value);
+  const relativeToGeneratedRoot = path.relative(generatedRoot, resolved);
+  if (relativeToGeneratedRoot.startsWith("..") || path.isAbsolute(relativeToGeneratedRoot)) {
+    throw new Error("动物成片路径必须位于 public/generated/animal 目录内");
+  }
+  return `/generated/animal/${relativeToGeneratedRoot.split(path.sep).join("/")}`;
+}
+
+export function importAnimalCandidate(input: ImportAnimalCandidateInput) {
+  if (!ALLOWED_RIGHTS.has(input.rightsBasis)) throw new Error("素材权利依据无效");
+  const parsed = parseAnimalSourceUrl(input.sourceUrl);
+  const db = getDatabase();
+  const existing = db.prepare(`
+    SELECT * FROM animal_media_candidates
+    WHERE source_platform = ? AND external_id = ?
+  `).get(parsed.platform, parsed.externalId) as Record<string, unknown> | undefined;
+  if (existing) return { candidate: mapCandidate(existing), inserted: false };
+
+  const id = randomUUID();
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO animal_media_candidates (
+      id, source_platform, external_id, source_url, title, creator_name,
+      creator_handle, rights_basis, rights_note, status, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'review_pending', ?, ?)
+  `).run(
+    id,
+    parsed.platform,
+    parsed.externalId,
+    parsed.normalizedUrl,
+    requiredText(input.title, "素材标题"),
+    requiredText(input.creatorName, "原作者"),
+    optionalText(input.creatorHandle) ?? null,
+    input.rightsBasis,
+    input.rightsNote.trim(),
+    now,
+    now,
+  );
+  return { candidate: getAnimalCandidate(id)!, inserted: true };
+}
+
+export function getAnimalCandidate(id: string) {
+  const row = getDatabase().prepare(
+    "SELECT * FROM animal_media_candidates WHERE id = ?",
+  ).get(id) as Record<string, unknown> | undefined;
+  return row ? mapCandidate(row) : undefined;
+}
+
+export function listAnimalCandidates(limit = 100) {
+  const rows = getDatabase().prepare(`
+    SELECT * FROM animal_media_candidates
+    ORDER BY CASE status
+      WHEN 'review_pending' THEN 0
+      WHEN 'approved' THEN 1
+      WHEN 'downloaded' THEN 2
+      WHEN 'failed' THEN 3
+      ELSE 4 END,
+      created_at DESC
+    LIMIT ?
+  `).all(limit) as Record<string, unknown>[];
+  return rows.map(mapCandidate);
+}
+
+export function reviewAnimalCandidate(id: string, action: "approve" | "reject") {
+  const candidate = getAnimalCandidate(id);
+  if (!candidate) throw new Error("动物素材候选不存在");
+  if (action === "approve" && candidate.rightsBasis === "unknown") {
+    throw new Error("必须确认素材权利依据后才能审核通过");
+  }
+  if (candidate.status === "downloaded") throw new Error("已下载素材不能重新审核");
+  const status: AnimalMediaCandidateStatus = action === "approve" ? "approved" : "rejected";
+  updateAnimalCandidate(id, { status, lastError: "" });
+  return getAnimalCandidate(id)!;
+}
+
+export function updateAnimalCandidate(
+  id: string,
+  changes: { status?: AnimalMediaCandidateStatus; lastError?: string },
+) {
+  const assignments: string[] = [];
+  const values: Array<string | null> = [];
+  if (changes.status !== undefined) {
+    assignments.push("status = ?");
+    values.push(changes.status);
+  }
+  if (changes.lastError !== undefined) {
+    assignments.push("last_error = ?");
+    values.push(changes.lastError || null);
+  }
+  if (assignments.length === 0) return false;
+  assignments.push("updated_at = ?");
+  values.push(new Date().toISOString());
+  const result = getDatabase().prepare(
+    `UPDATE animal_media_candidates SET ${assignments.join(", ")} WHERE id = ?`,
+  ).run(...values, id);
+  return result.changes > 0;
+}
+
+export function recordAnimalAsset(candidateId: string, input: RecordAnimalAssetInput) {
+  const candidate = getAnimalCandidate(candidateId);
+  if (!candidate) throw new Error("动物素材候选不存在");
+  if (candidate.rightsBasis === "unknown") throw new Error("未确认权利依据的素材不能入库");
+  if (!["approved", "downloading", "failed"].includes(candidate.status)) {
+    throw new Error("当前状态不能记录下载素材");
+  }
+  if (!/^[a-f0-9]{64}$/i.test(input.sha256)) throw new Error("素材 SHA-256 无效");
+  if (!(input.durationSeconds > 0) || input.width < 1 || input.height < 1) {
+    throw new Error("素材媒体信息无效");
+  }
+  const db = getDatabase();
+  const duplicate = db.prepare(
+    "SELECT candidate_id FROM animal_media_assets WHERE sha256 = ?",
+  ).get(input.sha256) as { candidate_id: string } | undefined;
+  if (duplicate && duplicate.candidate_id !== candidateId) {
+    throw new Error(`素材文件与候选 ${duplicate.candidate_id} 重复`);
+  }
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO animal_media_assets (
+      id, candidate_id, local_path, sha256, duration_seconds, width, height,
+      has_audio, file_size_bytes, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(candidate_id) DO UPDATE SET
+      local_path = excluded.local_path,
+      sha256 = excluded.sha256,
+      duration_seconds = excluded.duration_seconds,
+      width = excluded.width,
+      height = excluded.height,
+      has_audio = excluded.has_audio,
+      file_size_bytes = excluded.file_size_bytes
+  `).run(
+    randomUUID(),
+    candidateId,
+    normalizeAssetPath(input.localPath),
+    input.sha256.toLowerCase(),
+    input.durationSeconds,
+    input.width,
+    input.height,
+    input.hasAudio ? 1 : 0,
+    input.fileSizeBytes,
+    now,
+  );
+  updateAnimalCandidate(candidateId, { status: "downloaded", lastError: "" });
+  return getAnimalAsset(candidateId)!;
+}
+
+function getProjectItems(projectId: string) {
+  const rows = getDatabase().prepare(`
+    SELECT * FROM animal_edit_project_items
+    WHERE project_id = ? ORDER BY sort_order
+  `).all(projectId) as Record<string, unknown>[];
+  return rows.map((row) => {
+    const candidate = getAnimalCandidate(String(row.candidate_id));
+    return {
+      projectId: String(row.project_id),
+      candidateId: String(row.candidate_id),
+      sortOrder: Number(row.sort_order),
+      inSeconds: Number(row.in_seconds),
+      outSeconds: Number(row.out_seconds),
+      candidate,
+      asset: candidate?.asset,
+    };
+  });
+}
+
+function mapProject(row: Record<string, unknown>): AnimalEditProject {
+  const id = String(row.id);
+  return {
+    id,
+    title: String(row.title),
+    status: row.status as AnimalEditProjectStatus,
+    landscapeVideoPath: row.landscape_video_path
+      ? String(row.landscape_video_path)
+      : undefined,
+    portraitVideoPath: row.portrait_video_path ? String(row.portrait_video_path) : undefined,
+    landscapeCoverPath: row.landscape_cover_path
+      ? String(row.landscape_cover_path)
+      : undefined,
+    portraitCoverPath: row.portrait_cover_path ? String(row.portrait_cover_path) : undefined,
+    sourceManifestPath: row.source_manifest_path
+      ? String(row.source_manifest_path)
+      : undefined,
+    lastError: row.last_error ? String(row.last_error) : undefined,
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+    items: getProjectItems(id),
+  };
+}
+
+export function createAnimalEditProject(input: CreateAnimalEditProjectInput) {
+  const title = requiredText(input.title, "剪辑项目标题");
+  if (input.items.length < 1 || input.items.length > 5) {
+    throw new Error("剪辑项目必须包含一到五段素材");
+  }
+  let totalDuration = 0;
+  const items = input.items.map((item, sortOrder) => {
+    const candidate = getAnimalCandidate(item.candidateId);
+    if (!candidate?.asset || candidate.status !== "downloaded") {
+      throw new Error("剪辑项目只能使用已下载且授权明确的素材");
+    }
+    if (!Number.isFinite(item.inSeconds) || !Number.isFinite(item.outSeconds)) {
+      throw new Error("片段入点和出点必须是有效数字");
+    }
+    const duration = item.outSeconds - item.inSeconds;
+    if (item.inSeconds < 0 || duration < 1) throw new Error("每段素材至少保留一秒");
+    if (item.outSeconds > candidate.asset.durationSeconds + 0.001) {
+      throw new Error("片段出点不能超过素材时长");
+    }
+    totalDuration += duration;
+    return { ...item, sortOrder };
+  });
+  if (totalDuration > 60) throw new Error("剪辑项目总时长不能超过 60 秒");
+
+  const db = getDatabase();
+  const id = randomUUID();
+  const now = new Date().toISOString();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare(`
+      INSERT INTO animal_edit_projects (id, title, status, created_at, updated_at)
+      VALUES (?, ?, 'draft', ?, ?)
+    `).run(id, title, now, now);
+    const insertItem = db.prepare(`
+      INSERT INTO animal_edit_project_items (
+        project_id, candidate_id, sort_order, in_seconds, out_seconds
+      ) VALUES (?, ?, ?, ?, ?)
+    `);
+    for (const item of items) {
+      insertItem.run(id, item.candidateId, item.sortOrder, item.inSeconds, item.outSeconds);
+    }
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+  return getAnimalEditProject(id)!;
+}
+
+export function getAnimalEditProject(id: string) {
+  const row = getDatabase().prepare(
+    "SELECT * FROM animal_edit_projects WHERE id = ?",
+  ).get(id) as Record<string, unknown> | undefined;
+  return row ? mapProject(row) : undefined;
+}
+
+export function listAnimalEditProjects(limit = 50) {
+  const rows = getDatabase().prepare(`
+    SELECT * FROM animal_edit_projects ORDER BY created_at DESC LIMIT ?
+  `).all(limit) as Record<string, unknown>[];
+  return rows.map(mapProject);
+}
+
+export function updateAnimalEditProject(
+  id: string,
+  changes: Partial<Pick<
+    AnimalEditProject,
+    | "status"
+    | "landscapeVideoPath"
+    | "portraitVideoPath"
+    | "landscapeCoverPath"
+    | "portraitCoverPath"
+    | "sourceManifestPath"
+    | "lastError"
+  >>,
+) {
+  const source = {
+    status: changes.status,
+    landscape_video_path: changes.landscapeVideoPath === undefined
+      ? undefined
+      : normalizeGeneratedPath(changes.landscapeVideoPath),
+    portrait_video_path: changes.portraitVideoPath === undefined
+      ? undefined
+      : normalizeGeneratedPath(changes.portraitVideoPath),
+    landscape_cover_path: changes.landscapeCoverPath === undefined
+      ? undefined
+      : normalizeGeneratedPath(changes.landscapeCoverPath),
+    portrait_cover_path: changes.portraitCoverPath === undefined
+      ? undefined
+      : normalizeGeneratedPath(changes.portraitCoverPath),
+    source_manifest_path: changes.sourceManifestPath === undefined
+      ? undefined
+      : normalizeGeneratedPath(changes.sourceManifestPath),
+    last_error: changes.lastError,
+  };
+  const assignments: string[] = [];
+  const values: Array<string | null> = [];
+  for (const [column, value] of Object.entries(source)) {
+    if (value === undefined) continue;
+    assignments.push(`${column} = ?`);
+    values.push(column === "last_error" && value === "" ? null : value);
+  }
+  if (assignments.length === 0) return false;
+  assignments.push("updated_at = ?");
+  values.push(new Date().toISOString());
+  const result = getDatabase().prepare(
+    `UPDATE animal_edit_projects SET ${assignments.join(", ")} WHERE id = ?`,
+  ).run(...values, id);
+  return result.changes > 0;
+}
+
+export function listAnimalEmailDeliveries() {
+  const rows = getDatabase().prepare(`
+    SELECT * FROM animal_email_deliveries ORDER BY created_at DESC
+  `).all() as Record<string, unknown>[];
+  return rows.map(mapEmailDelivery);
+}
+
+export function queueAnimalEmailDelivery(projectId: string, recipient: string) {
+  const project = getAnimalEditProject(projectId);
+  if (!project) throw new Error("动物剪辑项目不存在");
+  const existing = getDatabase().prepare(
+    "SELECT id FROM animal_email_deliveries WHERE project_id = ?",
+  ).get(projectId);
+  if (existing) return false;
+  if (project.status !== "rendered") throw new Error("只有已渲染项目才能发送邮件");
+  const now = new Date().toISOString();
+  const result = getDatabase().prepare(`
+    INSERT OR IGNORE INTO animal_email_deliveries (
+      id, project_id, recipient, status, created_at, updated_at
+    ) VALUES (?, ?, ?, 'queued', ?, ?)
+  `).run(randomUUID(), projectId, requiredText(recipient, "收件邮箱"), now, now);
+  if (result.changes > 0) updateAnimalEditProject(projectId, { status: "email_queued" });
+  return result.changes > 0;
+}
+
+export function getAnimalDashboardSnapshot(): AnimalDashboardSnapshot {
+  return {
+    candidates: listAnimalCandidates(),
+    projects: listAnimalEditProjects(),
+    emailDeliveries: listAnimalEmailDeliveries(),
+  };
+}
