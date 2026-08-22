@@ -51,6 +51,8 @@ Copy-Item -LiteralPath .env.example -Destination .env.local
 npm.cmd run dev
 ```
 
+在 Windows 上，`npm.cmd run dev` 和 `npm.cmd run start` 会自动读取已启用的系统代理，并让 Node.js 外网请求通过该代理；无需手动设置 `HTTPS_PROXY`。代理软件需要保持运行。
+
 安装动物素材下载器（首次使用动物视频功能时需要）：
 
 ```powershell

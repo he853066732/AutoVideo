@@ -6,9 +6,9 @@
     "node": ">=22.13.0"
   },
   "scripts": {
-    "dev": "next dev",
+    "dev": "tsx scripts/next-with-system-proxy.ts dev",
     "build": "next build",
-    "start": "next start",
+    "start": "tsx scripts/next-with-system-proxy.ts start",
     "test": "node --import tsx --test tests/*.test.ts",
     "lint": "eslint . --ignore-pattern .next",
     "pipeline:scan": "tsx --env-file-if-exists=.env.local scripts/scan.ts",
