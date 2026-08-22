@@ -17,6 +17,7 @@ const youtubeSource: AnimalDiscoverySource = {
   maxResults: 10,
   priority: 0,
   status: "ready",
+  failureCount: 0,
   nextRunAt: "2026-08-22T00:00:00.000Z",
   createdAt: "2026-08-22T00:00:00.000Z",
   updatedAt: "2026-08-22T00:00:00.000Z",
@@ -71,4 +72,17 @@ test("浏览器发现只保留可见的平台视频链接", async () => {
     creatorName: "未知作者",
     discoveryMethod: "browser",
   }]);
+});
+
+test("浏览器发现会先按正常跳转解析分享短链", async () => {
+  const result = await discoverBrowserVideos({ ...youtubeSource, platform: "tiktok" }, {
+    loadPage: async () => ({
+      title: "TikTok search",
+      antiAutomationDetected: false,
+      links: [{ href: "https://vm.tiktok.com/short-cat", text: "Cute kittens", visible: true }],
+    }),
+    resolveUrl: async () => "https://www.tiktok.com/@cats/video/741234567891",
+  });
+
+  assert.equal(result.items[0]?.sourceUrl, "https://www.tiktok.com/@cats/video/741234567891");
 });

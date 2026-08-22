@@ -94,6 +94,10 @@ export function AnimalVideoStudio({
   const [discoveryKind, setDiscoveryKind] = useState<AnimalDiscoveryKind>("keyword");
   const [discoveryQuery, setDiscoveryQuery] = useState("");
   const [discoveryInterval, setDiscoveryInterval] = useState(60);
+  const [discoveryRights, setDiscoveryRights] = useState<Record<string, {
+    rightsBasis: Exclude<AnimalRightsBasis, "unknown">;
+    rightsNote: string;
+  }>>({});
   const [clips, setClips] = useState<Record<string, ClipSettings>>(() => Object.fromEntries(
     initialSnapshot.candidates
       .filter((candidate) => candidate.asset)
@@ -209,6 +213,19 @@ export function AnimalVideoStudio({
 
   const runDiscoverySource = (id: string) => execute("扫描发现来源", async () => {
     await requestJson(`/api/animal-discovery-sources/${id}/run`, { method: "POST" });
+  });
+
+  const rightsFor = (candidate: AnimalMediaCandidate) => discoveryRights[candidate.id] ?? {
+    rightsBasis: "authorized" as const,
+    rightsNote: "",
+  };
+
+  const updateDiscoveredRights = (candidate: AnimalMediaCandidate) => execute("记录素材授权", async () => {
+    const rights = rightsFor(candidate);
+    await requestJson(`/api/animal-videos/${candidate.id}/rights`, {
+      method: "POST",
+      body: JSON.stringify(rights),
+    });
   });
 
   const renderProject = (project: AnimalEditProject) => execute("渲染横竖成片", async () => {
@@ -340,10 +357,24 @@ export function AnimalVideoStudio({
                 <p>{candidate.rightsNote || "尚未填写权利说明"}</p>
                 <a href={candidate.sourceUrl} target="_blank" rel="noreferrer">打开原始来源</a>
                 {candidate.lastError && <p className="animal-error">{candidate.lastError}</p>}
-                {(["review_pending", "discovered_pending"] as const).includes(candidate.status as "review_pending" | "discovered_pending") && (
+                {candidate.status === "discovered_pending" && candidate.rightsBasis === "unknown" && (
+                  <div className="animal-rights-review">
+                    <strong>先记录授权依据</strong>
+                    <label>权利依据<select value={rightsFor(candidate).rightsBasis} onChange={(event) => setDiscoveryRights((current) => ({
+                      ...current,
+                      [candidate.id]: { ...rightsFor(candidate), rightsBasis: event.target.value as Exclude<AnimalRightsBasis, "unknown"> },
+                    }))}><option value="owned">本人拥有</option><option value="authorized">作者授权</option><option value="licensed">许可素材</option></select></label>
+                    <label>授权或许可说明<textarea rows={2} value={rightsFor(candidate).rightsNote} onChange={(event) => setDiscoveryRights((current) => ({
+                      ...current,
+                      [candidate.id]: { ...rightsFor(candidate), rightsNote: event.target.value },
+                    }))} placeholder="例如：授权邮件日期、许可链接或文件位置" /></label>
+                    <button className="ghost-button" disabled={isPending || !rightsFor(candidate).rightsNote.trim()} onClick={() => updateDiscoveredRights(candidate)}>保存授权记录</button>
+                  </div>
+                )}
+                {(["review_pending", "discovered_pending"] as const).includes(candidate.status as "review_pending" | "discovered_pending") && candidate.rightsBasis !== "unknown" && (
                   <div className="animal-card-actions">
                     <button className="ghost-button danger" disabled={isPending} onClick={() => review(candidate, "reject")}>忽略</button>
-                    <button className="primary-button" disabled={isPending || candidate.rightsBasis === "unknown"} onClick={() => review(candidate, "approve")}>确认授权并通过</button>
+                    <button className="primary-button" disabled={isPending} onClick={() => review(candidate, "approve")}>确认授权并通过</button>
                   </div>
                 )}
                 {candidate.discoveryMethod && candidate.discoveryMethod !== "manual" && <small>自动发现 · {candidate.discoveryMethod === "youtube_api" ? "YouTube 官方搜索" : "浏览器页面"}</small>}

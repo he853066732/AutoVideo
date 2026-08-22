@@ -9,6 +9,8 @@ import {
   createAnimalDiscoverySource,
   getAnimalCandidate,
   importDiscoveredAnimalCandidates,
+  reviewAnimalCandidate,
+  updateAnimalCandidateRights,
 } from "../lib/animal-video/repository";
 
 const tempDir = mkdtempSync(path.join(os.tmpdir(), "animal-discovery-database-"));
@@ -17,6 +19,25 @@ process.env.HOTSPOT_DATABASE_PATH = path.join(tempDir, "test.db");
 after(() => {
   database.closeDatabase();
   rmSync(tempDir, { recursive: true, force: true });
+});
+
+test("自动发现候选补充授权说明后可以审核通过", () => {
+  const source = createAnimalDiscoverySource({
+    platform: "youtube", kind: "keyword", queryOrUrl: "cute dogs", intervalMinutes: 60, maxResults: 10,
+  });
+  const imported = importDiscoveredAnimalCandidates(source.id, [{
+    sourceUrl: "https://youtu.be/discovery-dog",
+    title: "Cute dog",
+    creatorName: "Dog Home",
+  }]);
+  const candidateId = imported.candidateIds[0]!;
+
+  updateAnimalCandidateRights(candidateId, {
+    rightsBasis: "authorized",
+    rightsNote: "作者邮件授权，2026-08-22",
+  });
+
+  assert.equal(reviewAnimalCandidate(candidateId, "approve").status, "approved");
 });
 
 test("重复发现同一视频只创建一个待审核候选", () => {

@@ -108,3 +108,38 @@ export function parseAnimalSourceUrl(sourceUrl: string): ParsedAnimalSourceUrl {
   if (!externalId) throw new Error("来源链接缺少可识别的视频 ID");
   return { platform, externalId, normalizedUrl: canonicalUrl };
 }
+
+export function normalizeAnimalCreatorPageUrl(
+  platform: AnimalSourcePlatform,
+  sourceUrl: string,
+) {
+  let url: URL;
+  try {
+    url = new URL(sourceUrl.trim());
+  } catch {
+    throw new Error("创作者页面必须是有效链接");
+  }
+  if (url.protocol !== "https:") throw new Error("创作者页面必须使用 HTTPS");
+  const hostname = url.hostname.toLowerCase();
+  if (platformForHost(hostname) !== platform || SHORT_LINK_HOSTS.has(hostname)) {
+    throw new Error("创作者页面必须属于所选平台的标准域名");
+  }
+  const isCreatorPage = platform === "tiktok"
+    ? /^\/@[^/]+\/?$/.test(url.pathname)
+    : platform === "douyin"
+      ? /^\/user\/[^/]+\/?$/.test(url.pathname)
+      : /^\/user\/profile\/[^/]+\/?$/.test(url.pathname);
+  if (!isCreatorPage) {
+    throw new Error("创作者页面必须是该平台的作者主页，不能使用视频或跳转链接");
+  }
+  url.hostname = hostname;
+  return normalizedUrl(url);
+}
+
+export function isAnimalShortSourceUrl(sourceUrl: string) {
+  try {
+    return SHORT_LINK_HOSTS.has(new URL(sourceUrl).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}

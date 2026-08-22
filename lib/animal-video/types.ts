@@ -84,6 +84,7 @@ export interface AnimalDiscoverySource {
   lastCursor?: string;
   lastSuccessAt?: string;
   lastError?: string;
+  failureCount: number;
   nextRunAt: string;
   createdAt: string;
   updatedAt: string;

@@ -30,7 +30,7 @@
 
 **Interfaces:**
 - Produce AnimalDiscoverySource, AnimalDiscoveryRun, AnimalDiscoverySnapshot.
-- Produce createAnimalDiscoverySource(input), listAnimalDiscoverySources(), getAnimalDiscoverySource(id), claimNextAnimalDiscoverySource(), startAnimalDiscoveryRun(sourceId), finishAnimalDiscoveryRun(id, result), and importDiscoveredAnimalCandidates(source, items).
+- Produce createAnimalDiscoverySource(input), listAnimalDiscoverySources(), getAnimalDiscoverySource(id), claimAnimalDiscoverySource(id), startAnimalDiscoveryRun(sourceId), finishAnimalDiscoveryRun(id, result), and importDiscoveredAnimalCandidates(source, items).
 - Add discoverySources and discoveryRuns to AnimalDashboardSnapshot.
 
 - [ ] Step 1 — Write a failing test that creates a YouTube keyword source, imports one youtu.be URL item, imports it again, and asserts inserted 1, duplicates 1, status discovered_pending, and rightsBasis unknown.

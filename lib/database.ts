@@ -256,6 +256,7 @@ function initialize(db: DatabaseSync) {
       last_cursor TEXT,
       last_success_at TEXT,
       last_error TEXT,
+      failure_count INTEGER NOT NULL DEFAULT 0,
       next_run_at TEXT NOT NULL,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
@@ -316,6 +317,14 @@ function initialize(db: DatabaseSync) {
     if (!animalCandidateColumns.has(column)) {
       db.exec(`ALTER TABLE animal_media_candidates ADD COLUMN ${column} ${definition}`);
     }
+  }
+  const animalDiscoverySourceColumns = new Set(
+    (db.prepare("PRAGMA table_info(animal_discovery_sources)").all() as { name: string }[]).map(
+      (column) => column.name,
+    ),
+  );
+  if (!animalDiscoverySourceColumns.has("failure_count")) {
+    db.exec("ALTER TABLE animal_discovery_sources ADD COLUMN failure_count INTEGER NOT NULL DEFAULT 0");
   }
   const sourcePostColumns = new Set(
     (db.prepare("PRAGMA table_info(source_posts)").all() as { name: string }[]).map(

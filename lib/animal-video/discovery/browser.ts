@@ -4,7 +4,7 @@ import path from "node:path";
 import { chromium } from "playwright-core";
 
 import { resolveBrowserExecutable } from "../../browser-publish/browser-session";
-import { parseAnimalSourceUrl } from "../source-url";
+import { isAnimalShortSourceUrl, parseAnimalSourceUrl } from "../source-url";
 import type { AnimalDiscoverySource } from "../types";
 import {
   DiscoveryActionRequiredError,
@@ -14,6 +14,7 @@ import {
 
 export interface BrowserDiscoveryDependencies {
   loadPage?: (url: string) => Promise<DiscoveryPageSnapshot>;
+  resolveUrl?: (url: string) => Promise<string>;
 }
 
 export function discoveryProfilePath(platform: AnimalDiscoverySource["platform"]) {
@@ -66,6 +67,24 @@ async function loadBrowserPage(url: string, platform: AnimalDiscoverySource["pla
   }
 }
 
+async function resolveBrowserUrl(url: string, platform: AnimalDiscoverySource["platform"]) {
+  const profileDir = discoveryProfilePath(platform);
+  mkdirSync(profileDir, { recursive: true });
+  const context = await chromium.launchPersistentContext(profileDir, {
+    executablePath: resolveBrowserExecutable(),
+    headless: process.env.DISCOVERY_HEADLESS === "1",
+    viewport: null,
+    args: ["--start-maximized", "--disable-notifications"],
+  });
+  try {
+    const page = context.pages()[0] ?? await context.newPage();
+    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45_000 });
+    return page.url();
+  } finally {
+    await context.close();
+  }
+}
+
 export async function discoverBrowserVideos(
   source: AnimalDiscoverySource,
   dependencies: BrowserDiscoveryDependencies = {},
@@ -75,21 +94,26 @@ export async function discoverBrowserVideos(
   const snapshot = await (dependencies.loadPage ?? ((value: string) => loadBrowserPage(value, source.platform)))(url);
   if (requiresHumanAction(snapshot)) throw new DiscoveryActionRequiredError("页面需要登录或安全验证，请在发现浏览器中处理后再试");
   const seen = new Set<string>();
-  const items = snapshot.links.flatMap((link) => {
-    if (!link.visible || !link.text.trim()) return [];
+  const items = [] as DiscoveryResult["items"];
+  for (const link of snapshot.links) {
+    if (!link.visible || !link.text.trim()) continue;
     try {
-      const parsed = parseAnimalSourceUrl(link.href);
-      if (parsed.platform !== source.platform || seen.has(parsed.externalId)) return [];
+      const resolvedUrl = isAnimalShortSourceUrl(link.href)
+        ? await (dependencies.resolveUrl ?? ((value: string) => resolveBrowserUrl(value, source.platform)))(link.href)
+        : link.href;
+      const parsed = parseAnimalSourceUrl(resolvedUrl);
+      if (parsed.platform !== source.platform || seen.has(parsed.externalId)) continue;
       seen.add(parsed.externalId);
-      return [{
+      items.push({
         sourceUrl: parsed.normalizedUrl,
         title: link.text.trim().slice(0, 240),
         creatorName: "未知作者",
         discoveryMethod: "browser" as const,
-      }];
+      });
     } catch {
-      return [];
+      continue;
     }
-  }).slice(0, source.maxResults);
+    if (items.length >= source.maxResults) break;
+  }
   return { items };
 }

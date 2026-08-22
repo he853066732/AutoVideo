@@ -1,9 +1,10 @@
 import type { AnimalDiscoveryRun, AnimalDiscoverySource } from "../types";
 import {
-  claimNextAnimalDiscoverySource,
+  claimAnimalDiscoverySource,
   finishAnimalDiscoveryRun,
   getAnimalDiscoverySource,
   importDiscoveredAnimalCandidates,
+  listAnimalDiscoverySources,
   startAnimalDiscoveryRun,
 } from "../repository";
 import { discoverAnimalVideos } from "./index";
@@ -30,9 +31,12 @@ export async function runAnimalDiscoverySource(
   sourceId: string,
   dependencies: AnimalDiscoveryWorkerDependencies = {},
 ): Promise<CompletedAnimalDiscoveryRun> {
-  const source = getAnimalDiscoverySource(sourceId);
-  if (!source) throw new Error("自动发现来源不存在");
   const now = dependencies.now?.() ?? new Date();
+  const source = claimAnimalDiscoverySource(sourceId, now.toISOString());
+  if (!source) {
+    if (!getAnimalDiscoverySource(sourceId)) throw new Error("自动发现来源不存在");
+    throw new Error("该平台已有自动发现任务正在运行");
+  }
   const started = startAnimalDiscoveryRun(sourceId);
   const runId = String(started.id);
   try {
@@ -45,24 +49,35 @@ export async function runAnimalDiscoverySource(
       duplicateCount: imported.duplicates,
       nextCursor: result.nextCursor,
       nextRunAt: futureIso(now, source.intervalMinutes * 60_000),
+      finishedAt: now.toISOString(),
     });
     return { ...finished, candidateIds: imported.candidateIds };
   } catch (error) {
-    const actionRequired = error instanceof DiscoveryActionRequiredError;
+    const actionRequired = error instanceof DiscoveryActionRequiredError || /\b429\b|rate limit|too many requests/i.test(errorMessage(error));
     const message = errorMessage(error);
+    const exhaustedRetries = !actionRequired && source.failureCount >= 2;
+    const status = actionRequired || exhaustedRetries ? "paused" : "failed";
+    const retryMilliseconds = 15 * 60 * 1_000 * 2 ** source.failureCount;
     const finished = finishAnimalDiscoveryRun(runId, {
-      status: actionRequired ? "paused" : "failed",
+      status,
       discoveredCount: 0,
       insertedCount: 0,
       duplicateCount: 0,
       lastError: message,
-      nextRunAt: futureIso(now, actionRequired ? 24 * 60 * 60 * 1_000 : 15 * 60 * 1_000),
+      nextRunAt: futureIso(now, status === "paused" ? 24 * 60 * 60 * 1_000 : retryMilliseconds),
+      finishedAt: now.toISOString(),
     });
     return { ...finished, candidateIds: [] };
   }
 }
 
 export async function runNextAnimalDiscovery(dependencies: AnimalDiscoveryWorkerDependencies = {}) {
-  const source = claimNextAnimalDiscoverySource((dependencies.now?.() ?? new Date()).toISOString());
-  return source ? runAnimalDiscoverySource(source.id, dependencies) : undefined;
+  const now = dependencies.now?.() ?? new Date();
+  const source = listAnimalDiscoverySources().find((item) => (
+    item.enabled
+    && (item.status === "ready" || item.status === "failed")
+    && Date.parse(item.nextRunAt) <= now.getTime()
+  ));
+  if (!source) return undefined;
+  return runAnimalDiscoverySource(source.id, dependencies);
 }

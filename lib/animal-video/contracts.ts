@@ -1,4 +1,4 @@
-import { parseAnimalSourceUrl } from "./source-url";
+import { normalizeAnimalCreatorPageUrl, parseAnimalSourceUrl } from "./source-url";
 import type { AnimalDiscoveryKind, AnimalRightsBasis, AnimalSourcePlatform } from "./types";
 
 const RIGHTS = new Set<AnimalRightsBasis>(["owned", "authorized", "licensed", "unknown"]);
@@ -79,6 +79,18 @@ export function parseAnimalReviewPayload(value: unknown) {
   return { action: payload.action as "approve" | "reject" };
 }
 
+export function parseAnimalRightsPayload(value: unknown) {
+  const payload = objectPayload(value);
+  const rightsBasis = payload.rightsBasis;
+  if (typeof rightsBasis !== "string" || !RIGHTS.has(rightsBasis as AnimalRightsBasis) || rightsBasis === "unknown") {
+    throw new Error("素材权利依据无效");
+  }
+  return {
+    rightsBasis: rightsBasis as Exclude<AnimalRightsBasis, "unknown">,
+    rightsNote: requiredString(payload, "rightsNote", "授权或许可说明"),
+  };
+}
+
 export function parseAnimalDiscoverySourcePayload(value: unknown) {
   const payload = objectPayload(value);
   const platform = payload.platform;
@@ -100,7 +112,9 @@ export function parseAnimalDiscoverySourcePayload(value: unknown) {
   return {
     platform: platform as AnimalSourcePlatform,
     kind: kind as AnimalDiscoveryKind,
-    queryOrUrl,
+    queryOrUrl: kind === "creator" && platform !== "youtube"
+      ? normalizeAnimalCreatorPageUrl(platform as AnimalSourcePlatform, queryOrUrl)
+      : queryOrUrl,
     intervalMinutes,
     maxResults,
   };

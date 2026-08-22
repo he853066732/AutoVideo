@@ -154,6 +154,9 @@ a { color: inherit; }
 .animal-discovery-source { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: white; }
 .animal-discovery-source div { display: grid; gap: 4px; min-width: 0; }
 .animal-discovery-source small { color: var(--muted); overflow-wrap: anywhere; }
+.animal-rights-review { display: grid; gap: 8px; margin-top: 12px; padding: 12px; border: 1px solid #f1c8a5; border-radius: 10px; background: #fff8ee; }
+.animal-rights-review label { display: grid; gap: 5px; color: var(--muted); font-size: 10px; font-weight: 800; }
+.animal-rights-review select, .animal-rights-review textarea { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: inherit; background: white; }
 .animal-import-copy h3 { margin: 0 0 10px; font-family: Georgia,"Microsoft YaHei",serif; font-size: 29px; }
 .animal-import-copy > p { color: var(--muted); font-size: 13px; line-height: 1.75; }
 .animal-notice { margin-top: 22px; padding: 13px 15px; border-left: 3px solid var(--accent); background: #f0ede4; color: var(--muted); font-size: 12px; line-height: 1.6; }

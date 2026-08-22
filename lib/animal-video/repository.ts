@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 
 import { getDatabase } from "../database";
-import { parseAnimalSourceUrl } from "./source-url";
+import { normalizeAnimalCreatorPageUrl, parseAnimalSourceUrl } from "./source-url";
 import type {
   AnimalDashboardSnapshot,
   AnimalDiscoveryKind,
@@ -154,6 +154,7 @@ function mapDiscoverySource(row: Record<string, unknown>): AnimalDiscoverySource
     lastCursor: row.last_cursor ? String(row.last_cursor) : undefined,
     lastSuccessAt: row.last_success_at ? String(row.last_success_at) : undefined,
     lastError: row.last_error ? String(row.last_error) : undefined,
+    failureCount: Number(row.failure_count ?? 0),
     nextRunAt: String(row.next_run_at),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
@@ -284,7 +285,10 @@ function validDiscoveryPlatform(value: string): value is AnimalMediaCandidate["s
 export function createAnimalDiscoverySource(input: CreateAnimalDiscoverySourceInput) {
   if (!validDiscoveryPlatform(input.platform)) throw new Error("发现平台无效");
   if (input.kind !== "keyword" && input.kind !== "creator") throw new Error("发现类型无效");
-  const queryOrUrl = requiredText(input.queryOrUrl, "关键词或创作者页面");
+  const rawQueryOrUrl = requiredText(input.queryOrUrl, "关键词或创作者页面");
+  const queryOrUrl = input.kind === "creator" && input.platform !== "youtube"
+    ? normalizeAnimalCreatorPageUrl(input.platform, rawQueryOrUrl)
+    : rawQueryOrUrl;
   if (!Number.isInteger(input.intervalMinutes) || input.intervalMinutes < 15 || input.intervalMinutes > 1440) {
     throw new Error("扫描间隔必须在 15 到 1440 分钟之间");
   }
@@ -324,23 +328,37 @@ export function listAnimalDiscoveryRuns(limit = 30) {
   return rows.map(mapDiscoveryRun);
 }
 
-export function claimNextAnimalDiscoverySource(now = new Date().toISOString()) {
+export function claimAnimalDiscoverySource(id: string, now = new Date().toISOString()) {
   const db = getDatabase();
   db.exec("BEGIN IMMEDIATE");
   try {
-    const row = db.prepare(`
-      SELECT * FROM animal_discovery_sources
-      WHERE enabled = 1 AND status <> 'running' AND next_run_at <= ?
-      ORDER BY priority DESC, next_run_at, created_at LIMIT 1
-    `).get(now) as Record<string, unknown> | undefined;
-    if (!row) {
+    const row = db.prepare("SELECT * FROM animal_discovery_sources WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+    if (!row || String(row.status) === "running") {
       db.exec("COMMIT");
       return undefined;
     }
-    db.prepare(`UPDATE animal_discovery_sources SET status = 'running', updated_at = ? WHERE id = ?`)
-      .run(now, String(row.id));
-    const claimed = db.prepare("SELECT * FROM animal_discovery_sources WHERE id = ?")
-      .get(String(row.id)) as Record<string, unknown>;
+    const activeOnPlatform = db.prepare(`
+      SELECT id FROM animal_discovery_sources WHERE platform = ? AND status = 'running' AND id <> ? LIMIT 1
+    `).get(String(row.platform), id);
+    if (activeOnPlatform) {
+      db.exec("COMMIT");
+      return undefined;
+    }
+    const latestPlatformRun = db.prepare(`
+      SELECT run.finished_at FROM animal_discovery_runs AS run
+      JOIN animal_discovery_sources AS source ON source.id = run.source_id
+      WHERE source.platform = ? AND run.finished_at IS NOT NULL
+      ORDER BY run.finished_at DESC LIMIT 1
+    `).get(String(row.platform)) as { finished_at: string } | undefined;
+    if (
+      latestPlatformRun
+      && Date.parse(now) - Date.parse(latestPlatformRun.finished_at) < 30_000
+    ) {
+      throw new Error("同平台发现任务仍需等待 30 秒后再运行");
+    }
+    db.prepare("UPDATE animal_discovery_sources SET status = 'running', updated_at = ? WHERE id = ?")
+      .run(now, id);
+    const claimed = db.prepare("SELECT * FROM animal_discovery_sources WHERE id = ?").get(id) as Record<string, unknown>;
     db.exec("COMMIT");
     return mapDiscoverySource(claimed);
   } catch (error) {
@@ -375,6 +393,7 @@ export function finishAnimalDiscoveryRun(
     lastError?: string;
     nextCursor?: string;
     nextRunAt: string;
+    finishedAt?: string;
   },
 ) {
   const db = getDatabase();
@@ -382,7 +401,7 @@ export function finishAnimalDiscoveryRun(
     | { source_id: string }
     | undefined;
   if (!row) throw new Error("自动发现任务不存在");
-  const now = new Date().toISOString();
+  const now = input.finishedAt ?? new Date().toISOString();
   db.prepare(`
     UPDATE animal_discovery_runs
     SET status = ?, finished_at = ?, discovered_count = ?, inserted_count = ?, duplicate_count = ?, last_error = ?
@@ -394,10 +413,14 @@ export function finishAnimalDiscoveryRun(
   db.prepare(`
     UPDATE animal_discovery_sources
     SET status = ?, last_cursor = ?, last_success_at = CASE WHEN ? IN ('succeeded', 'partial') THEN ? ELSE last_success_at END,
-      last_error = ?, next_run_at = ?, updated_at = ?
+      last_error = ?, failure_count = CASE
+        WHEN ? IN ('succeeded', 'partial') THEN 0
+        WHEN ? = 'failed' THEN failure_count + 1
+        ELSE failure_count
+      END, next_run_at = ?, updated_at = ?
     WHERE id = ?
   `).run(sourceStatus, input.nextCursor ?? null, input.status, now, input.lastError ?? null,
-    input.nextRunAt, now, row.source_id);
+    input.status, input.status, input.nextRunAt, now, row.source_id);
   const finished = db.prepare("SELECT * FROM animal_discovery_runs WHERE id = ?").get(runId) as Record<string, unknown>;
   return mapDiscoveryRun(finished);
 }
@@ -482,6 +505,26 @@ export function updateAnimalCandidate(
     `UPDATE animal_media_candidates SET ${assignments.join(", ")} WHERE id = ?`,
   ).run(...values, id);
   return result.changes > 0;
+}
+
+export function updateAnimalCandidateRights(
+  id: string,
+  input: { rightsBasis: Exclude<AnimalRightsBasis, "unknown">; rightsNote: string },
+) {
+  const candidate = getAnimalCandidate(id);
+  if (!candidate) throw new Error("动物素材候选不存在");
+  if (!["review_pending", "discovered_pending", "rejected", "failed"].includes(candidate.status)) {
+    throw new Error("当前状态不能更新权利依据");
+  }
+  if (!ALLOWED_RIGHTS.has(input.rightsBasis)) {
+    throw new Error("素材权利依据无效");
+  }
+  const rightsNote = requiredText(input.rightsNote, "授权或许可说明");
+  getDatabase().prepare(`
+    UPDATE animal_media_candidates
+    SET rights_basis = ?, rights_note = ?, updated_at = ? WHERE id = ?
+  `).run(input.rightsBasis, rightsNote, new Date().toISOString(), id);
+  return getAnimalCandidate(id)!;
 }
 
 export function recordAnimalAsset(candidateId: string, input: RecordAnimalAssetInput) {
