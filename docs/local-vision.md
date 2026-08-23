@@ -4,6 +4,16 @@
 
 ## 下载与启动本地服务
 
+在新 Windows 电脑上，直接双击 `scripts\setup-local-vision.bat`。它会检查并按需安装 Node.js 22、Git、llama.cpp、项目依赖和 Qwen-VL 模型，补齐未配置的本地视觉环境变量，并以单并发方式启动本地服务。
+
+若只想检查环境而不安装或改动任何配置，运行：
+
+```bat
+scripts\setup-local-vision.bat --check
+```
+
+也可手动完成下面的步骤：
+
 1. 在 Windows 上执行 `powershell -ExecutionPolicy Bypass -File scripts/setup-local-qwen-vl.ps1` 从 ModelScope 直连下载模型和视觉投影文件，支持断点续传且不使用系统代理。
 2. 使用 `llama-server` 启动 OpenAI-compatible 服务：
 
