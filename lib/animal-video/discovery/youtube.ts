@@ -32,7 +32,7 @@ export async function discoverYouTubeVideos(
   url.searchParams.set("part", "snippet");
   url.searchParams.set("type", "video");
   url.searchParams.set("safeSearch", "strict");
-  url.searchParams.set("maxResults", String(source.maxResults));
+  url.searchParams.set("maxResults", String(Math.min(50, source.maxResults * 3)));
   url.searchParams.set("key", apiKey);
   if (source.kind === "creator") url.searchParams.set("channelId", source.queryOrUrl);
   else url.searchParams.set("q", source.queryOrUrl);

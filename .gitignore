@@ -36,6 +36,11 @@ yarn-error.log*
 /data/*.db*
 /data/browser-profiles/
 /data/animal-media/
+/data/animal-vision/
+/data/local-models/
+/data/discovery-browser-profiles/
+/data/discovery-diagnostics/
+/data/*.log
 /data/publication-artifacts/
 /data/formal-flow-test/
 /public/generated/
@@ -49,3 +54,4 @@ yarn-error.log*
 /.wrangler/
 /outputs/
 /work/
+__pycache__/

@@ -3,7 +3,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import test from "node:test";
 
-import { AnimalVideoStudio } from "../components/animal-video-studio";
+import { AnimalVideoStudio, discoverySourceRequest } from "../components/animal-video-studio";
 import { StudioDashboard } from "../components/studio-dashboard";
 import type { AnimalDashboardSnapshot } from "../lib/animal-video/types";
 import type { DashboardSnapshot } from "../lib/types";
@@ -15,6 +15,7 @@ const candidate = {
   sourceUrl: "https://youtu.be/abc123",
   title: "小猫看雪",
   creatorName: "Cat Home",
+  thumbnailUrl: "https://images.example.com/cat-cover.jpg",
   rightsBasis: "owned" as const,
   rightsNote: "本人拍摄",
   status: "downloaded" as const,
@@ -66,7 +67,8 @@ test("制作模式真实渲染四平台导入、权利选项和片段入出点",
     initialSnapshot: snapshot,
   }));
 
-  assert.match(html, /可爱动物素材/);
+  assert.match(html, /分类素材库/);
+  assert.match(html, /素材分类/);
   assert.match(html, /YouTube/);
   assert.match(html, /TikTok/);
   assert.match(html, /抖音/);
@@ -79,7 +81,37 @@ test("制作模式真实渲染四平台导入、权利选项和片段入出点",
   assert.match(html, /出点（秒）/);
   assert.match(html, /创建剪辑项目/);
   assert.match(html, /自动发现/);
+  assert.match(html, /打开登录浏览器/);
   assert.match(html, /添加发现来源/);
+  assert.match(html, /images\.example\.com\/cat-cover\.jpg/);
+});
+
+test("授权推荐流创建来源时自动使用内部标识", () => {
+  assert.equal(discoverySourceRequest("recommendation", "任何文本"), "for-you");
+  assert.equal(discoverySourceRequest("keyword", "cute cats"), "cute cats");
+});
+
+test("未填写授权的自动发现候选也可以直接忽略", () => {
+  const snapshot: AnimalDashboardSnapshot = {
+    candidates: [{
+      ...candidate,
+      status: "discovered_pending",
+      rightsBasis: "unknown",
+      rightsNote: "",
+      asset: undefined,
+    }],
+    projects: [],
+    emailDeliveries: [],
+    discoverySources: [],
+    discoveryRuns: [],
+  };
+  const html = renderToStaticMarkup(React.createElement(AnimalVideoStudio, {
+    mode: "production",
+    initialSnapshot: snapshot,
+  }));
+
+  assert.match(html, />忽略</);
+  assert.doesNotMatch(html, />确认授权并通过</);
 });
 
 test("发布模式真实渲染动物成片链接和邮件动作", () => {

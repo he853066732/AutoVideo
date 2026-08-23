@@ -179,6 +179,8 @@ function initialize(db: DatabaseSync) {
       discovery_source_id TEXT,
       discovery_method TEXT NOT NULL DEFAULT 'manual',
       discovery_score REAL,
+      popularity INTEGER,
+      visual_labels_json TEXT,
       thumbnail_url TEXT,
       published_at TEXT,
       last_discovered_at TEXT,
@@ -251,6 +253,7 @@ function initialize(db: DatabaseSync) {
       enabled INTEGER NOT NULL DEFAULT 1,
       interval_minutes INTEGER NOT NULL,
       max_results INTEGER NOT NULL,
+      minimum_popularity INTEGER NOT NULL DEFAULT 0,
       priority INTEGER NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'ready',
       last_cursor TEXT,
@@ -273,6 +276,50 @@ function initialize(db: DatabaseSync) {
       duplicate_count INTEGER NOT NULL DEFAULT 0,
       last_error TEXT,
       FOREIGN KEY(source_id) REFERENCES animal_discovery_sources(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS animal_visual_rules (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      required_labels_json TEXT NOT NULL,
+      excluded_labels_json TEXT NOT NULL,
+      minimum_score REAL NOT NULL,
+      minimum_matching_frames INTEGER NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS animal_feed_sessions (
+      id TEXT PRIMARY KEY,
+      source_id TEXT NOT NULL,
+      status TEXT NOT NULL,
+      viewed_count INTEGER NOT NULL DEFAULT 0,
+      matched_count INTEGER NOT NULL DEFAULT 0,
+      started_at TEXT NOT NULL,
+      finished_at TEXT,
+      last_error TEXT,
+      FOREIGN KEY(source_id) REFERENCES animal_discovery_sources(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS animal_video_observations (
+      id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL,
+      rule_id TEXT,
+      source_url TEXT NOT NULL,
+      title TEXT NOT NULL,
+      creator_name TEXT NOT NULL,
+      creator_handle TEXT,
+      evidence_frames_json TEXT NOT NULL,
+      score REAL NOT NULL,
+      labels_json TEXT NOT NULL,
+      status TEXT NOT NULL,
+      candidate_id TEXT,
+      created_at TEXT NOT NULL,
+      UNIQUE(session_id, source_url),
+      FOREIGN KEY(session_id) REFERENCES animal_feed_sessions(id) ON DELETE CASCADE,
+      FOREIGN KEY(rule_id) REFERENCES animal_visual_rules(id) ON DELETE SET NULL,
+      FOREIGN KEY(candidate_id) REFERENCES animal_media_candidates(id) ON DELETE SET NULL
     );
 
     CREATE TABLE IF NOT EXISTS app_state (
@@ -298,6 +345,10 @@ function initialize(db: DatabaseSync) {
       ON animal_discovery_sources(enabled, next_run_at, priority DESC);
     CREATE INDEX IF NOT EXISTS idx_animal_discovery_runs_source
       ON animal_discovery_runs(source_id, started_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_animal_feed_sessions_source
+      ON animal_feed_sessions(source_id, started_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_animal_video_observations_session
+      ON animal_video_observations(session_id, created_at DESC);
   `);
   const animalCandidateColumns = new Set(
     (db.prepare("PRAGMA table_info(animal_media_candidates)").all() as { name: string }[]).map(
@@ -308,6 +359,8 @@ function initialize(db: DatabaseSync) {
     ["discovery_source_id", "TEXT"],
     ["discovery_method", "TEXT NOT NULL DEFAULT 'manual'"],
     ["discovery_score", "REAL"],
+    ["popularity", "INTEGER"],
+    ["visual_labels_json", "TEXT"],
     ["thumbnail_url", "TEXT"],
     ["published_at", "TEXT"],
     ["last_discovered_at", "TEXT"],
@@ -323,8 +376,14 @@ function initialize(db: DatabaseSync) {
       (column) => column.name,
     ),
   );
-  if (!animalDiscoverySourceColumns.has("failure_count")) {
-    db.exec("ALTER TABLE animal_discovery_sources ADD COLUMN failure_count INTEGER NOT NULL DEFAULT 0");
+  const animalDiscoverySourceMigrations: Array<[string, string]> = [
+    ["failure_count", "INTEGER NOT NULL DEFAULT 0"],
+    ["minimum_popularity", "INTEGER NOT NULL DEFAULT 0"],
+  ];
+  for (const [column, definition] of animalDiscoverySourceMigrations) {
+    if (!animalDiscoverySourceColumns.has(column)) {
+      db.exec(`ALTER TABLE animal_discovery_sources ADD COLUMN ${column} ${definition}`);
+    }
   }
   const sourcePostColumns = new Set(
     (db.prepare("PRAGMA table_info(source_posts)").all() as { name: string }[]).map(

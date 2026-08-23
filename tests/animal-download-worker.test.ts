@@ -59,11 +59,13 @@ test("已批准候选下载成功后记录素材并进入 downloaded", async () 
     download: async () => ({ filePath }),
     probe: async () => probeResult,
     hash: async () => "d".repeat(64),
+    thumbnail: async () => "/generated/animal/thumbnails/worker-success.jpg",
   });
 
   assert.equal(result.status, "downloaded");
   assert.equal(result.asset?.sha256, "d".repeat(64));
   assert.equal(result.asset?.localPath.replaceAll("\\", "/").endsWith("/source.mp4"), true);
+  assert.equal(result.thumbnailUrl, "/generated/animal/thumbnails/worker-success.jpg");
 });
 
 test("未审核候选不会调用下载器", async () => {

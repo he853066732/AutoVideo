@@ -1,17 +1,25 @@
 import type { AnimalDiscoveryRun, AnimalDiscoverySource } from "../types";
 import {
   claimAnimalDiscoverySource,
+  createAnimalFeedSession,
+  finishAnimalFeedSession,
   finishAnimalDiscoveryRun,
   getAnimalDiscoverySource,
   importDiscoveredAnimalCandidates,
+  recordAnimalVideoObservation,
   listAnimalDiscoverySources,
   startAnimalDiscoveryRun,
 } from "../repository";
 import { discoverAnimalVideos } from "./index";
+import { filterCuteCatDiscoveryResult } from "./cute-cat-filter";
+import { filterAnimalVideosByVision } from "../vision-filter";
+import { classifyAnimalFeedByConfiguredVision } from "../local-vision";
 import { DiscoveryActionRequiredError, type DiscoveryResult } from "./types";
 
 export interface AnimalDiscoveryWorkerDependencies {
   discover?: (source: AnimalDiscoverySource) => Promise<DiscoveryResult>;
+  visionFilter?: (result: DiscoveryResult) => Promise<DiscoveryResult>;
+  feedVisionFilter?: (result: DiscoveryResult) => Promise<DiscoveryResult>;
   now?: () => Date;
 }
 
@@ -39,9 +47,43 @@ export async function runAnimalDiscoverySource(
   }
   const started = startAnimalDiscoveryRun(sourceId);
   const runId = String(started.id);
+  const feedSession = source.platform === "tiktok" && source.kind === "recommendation"
+    ? createAnimalFeedSession(sourceId)
+    : undefined;
   try {
-    const result = await (dependencies.discover ?? discoverAnimalVideos)(source);
+    const discovered = await (dependencies.discover ?? discoverAnimalVideos)(source);
+    const isRecommendationFeed = source.platform === "tiktok" && source.kind === "recommendation";
+    const metadataResult = isRecommendationFeed
+      ? discovered
+      : filterCuteCatDiscoveryResult(discovered, source.maxResults * 3);
+    const visionResult = isRecommendationFeed
+      ? await (dependencies.feedVisionFilter ?? dependencies.visionFilter ?? classifyAnimalFeedByConfiguredVision)(metadataResult)
+      : await (dependencies.visionFilter ?? filterAnimalVideosByVision)(metadataResult);
+    const result = isRecommendationFeed
+      ? { ...visionResult, items: visionResult.items.slice(0, source.maxResults) }
+      : filterCuteCatDiscoveryResult(visionResult, source.maxResults);
     const imported = importDiscoveredAnimalCandidates(sourceId, result.items);
+    if (feedSession) {
+      const candidateIdByUrl = new Map(result.items.map((item, index) => [item.sourceUrl, imported.candidateIds[index]]));
+      for (const item of result.items) {
+        if (!item.evidenceFrames || item.evidenceFrames.length !== 3) continue;
+        recordAnimalVideoObservation({
+          sessionId: feedSession.id,
+          sourceUrl: item.sourceUrl,
+          title: item.title,
+          creatorName: item.creatorName,
+          creatorHandle: item.creatorHandle,
+          evidenceFrames: item.evidenceFrames,
+          score: (item.discoveryScore ?? 0) / 100,
+          labels: item.visualLabels ?? (item.discoveryScore ? ["视觉命中"] : []),
+          status: "matched",
+          candidateId: candidateIdByUrl.get(item.sourceUrl),
+        });
+      }
+      finishAnimalFeedSession(feedSession.id, {
+        status: "succeeded", viewedCount: discovered.items.length, matchedCount: result.items.length,
+      });
+    }
     const finished = finishAnimalDiscoveryRun(runId, {
       status: "succeeded",
       discoveredCount: result.items.length,
@@ -67,6 +109,9 @@ export async function runAnimalDiscoverySource(
       nextRunAt: futureIso(now, status === "paused" ? 24 * 60 * 60 * 1_000 : retryMilliseconds),
       finishedAt: now.toISOString(),
     });
+    if (feedSession) {
+      finishAnimalFeedSession(feedSession.id, { status, viewedCount: 0, matchedCount: 0, lastError: message });
+    }
     return { ...finished, candidateIds: [] };
   }
 }

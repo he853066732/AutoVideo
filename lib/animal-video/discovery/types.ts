@@ -1,4 +1,5 @@
 import type { AnimalDiscoverySource } from "../types";
+import type { AnimalEvidenceFrame } from "../types";
 
 export interface DiscoveredAnimalVideo {
   sourceUrl: string;
@@ -9,7 +10,10 @@ export interface DiscoveredAnimalVideo {
   publishedAt?: string;
   discoveredAt?: string;
   discoveryScore?: number;
-  discoveryMethod: "youtube_api" | "browser";
+  popularity?: number;
+  visualLabels?: string[];
+  discoveryMethod: "youtube_api" | "browser" | "feed";
+  evidenceFrames?: AnimalEvidenceFrame[];
 }
 
 export interface DiscoveryResult {
@@ -20,6 +24,9 @@ export interface DiscoveryResult {
 export interface VisibleDiscoveryLink {
   href: string;
   text: string;
+  cardText?: string;
+  thumbnailUrl?: string;
+  thumbnailCandidateUrls?: string[];
   visible: boolean;
 }
 

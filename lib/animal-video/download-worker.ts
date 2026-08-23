@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { downloadAnimalSource } from "./downloader";
 import { probeMedia, sha256File, type MediaProbeResult } from "./media-probe";
+import { createAnimalThumbnail } from "./thumbnail";
 import {
   getAnimalCandidate,
   recordAnimalAsset,
@@ -14,6 +15,7 @@ export interface AnimalDownloadDependencies {
   download?: (candidate: AnimalMediaCandidate) => Promise<{ filePath: string }>;
   probe?: (filePath: string) => Promise<MediaProbeResult>;
   hash?: (filePath: string) => Promise<string>;
+  thumbnail?: (candidateId: string, filePath: string) => Promise<string>;
   remove?: (filePath: string) => void;
 }
 
@@ -47,6 +49,12 @@ export async function downloadAnimalCandidate(
     const media = await (dependencies.probe ?? probeMedia)(filePath);
     const sha256 = await (dependencies.hash ?? sha256File)(filePath);
     recordAnimalAsset(candidateId, { localPath: filePath, sha256, ...media });
+    try {
+      const thumbnailUrl = await (dependencies.thumbnail ?? createAnimalThumbnail)(candidateId, filePath);
+      updateAnimalCandidate(candidateId, { thumbnailUrl });
+    } catch {
+      // 首帧截图失败不影响已获授权素材入库；平台封面仍可继续使用。
+    }
     return getAnimalCandidate(candidateId)!;
   } catch (error) {
     if (filePath) (dependencies.remove ?? removeDownloadedFile)(filePath);

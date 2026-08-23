@@ -60,6 +60,7 @@ test("重复发现同一视频只创建一个待审核候选", () => {
     ...item,
     title: "Changed title",
     creatorName: "Different creator",
+    thumbnailUrl: "/generated/animal/discovery-previews/updated-cat.jpg",
     discoveredAt: "2026-08-22T01:00:00.000Z",
   }]);
 
@@ -68,5 +69,23 @@ test("重复发现同一视频只创建一个待审核候选", () => {
   const candidate = getAnimalCandidate(first.candidateIds[0]!);
   assert.equal(candidate?.status, "discovered_pending");
   assert.equal(candidate?.rightsBasis, "unknown");
-  assert.equal(candidate?.title, "Cute cat");
+  assert.equal(candidate?.title, "Changed title");
+  assert.equal(candidate?.creatorName, "Different creator");
+  assert.equal(candidate?.thumbnailUrl, "/generated/animal/discovery-previews/updated-cat.jpg");
+});
+
+test("安全推荐流素材会保存热度和视觉分类标签", () => {
+  const source = createAnimalDiscoverySource({
+    platform: "tiktok", kind: "recommendation", queryOrUrl: "for-you", intervalMinutes: 60, maxResults: 10,
+  });
+  const imported = importDiscoveredAnimalCandidates(source.id, [{
+    sourceUrl: "https://www.tiktok.com/@pool/video/741234567892",
+    title: "儿童游泳", creatorName: "@pool", discoveryMethod: "feed",
+    discoveryScore: 90, popularity: 115400,
+    visualLabels: ["大类:人物", "小类:children", "pool"],
+  }]);
+
+  const candidate = getAnimalCandidate(imported.candidateIds[0]!);
+  assert.equal(candidate?.popularity, 115400);
+  assert.deepEqual(candidate?.visualLabels, ["大类:人物", "小类:children", "pool"]);
 });

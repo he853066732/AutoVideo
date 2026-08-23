@@ -35,6 +35,7 @@ test("发现 worker 会导入候选并记录完成任务", async () => {
         discoveryMethod: "youtube_api" as const,
       }],
     }),
+    visionFilter: async (result) => result,
   });
 
   assert.equal(run.status, "succeeded");

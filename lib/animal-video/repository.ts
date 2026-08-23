@@ -14,10 +14,16 @@ import type {
   AnimalEditProjectStatus,
   AnimalEmailDelivery,
   AnimalEmailDeliveryStatus,
+  AnimalEvidenceFrame,
+  AnimalFeedSession,
+  AnimalFeedSessionStatus,
   AnimalMediaAsset,
   AnimalMediaCandidate,
   AnimalMediaCandidateStatus,
   AnimalRightsBasis,
+  AnimalVideoObservation,
+  AnimalVideoObservationStatus,
+  AnimalVisualRule,
 } from "./types";
 
 const ALLOWED_RIGHTS = new Set<AnimalRightsBasis>([
@@ -61,6 +67,7 @@ export interface CreateAnimalDiscoverySourceInput {
   queryOrUrl: string;
   intervalMinutes: number;
   maxResults: number;
+  minimumPopularity?: number;
   priority?: number;
 }
 
@@ -73,7 +80,9 @@ export interface DiscoveredAnimalCandidateInput {
   publishedAt?: string;
   discoveredAt?: string;
   discoveryScore?: number;
-  discoveryMethod?: "youtube_api" | "browser";
+  popularity?: number;
+  visualLabels?: string[];
+  discoveryMethod?: "youtube_api" | "browser" | "feed";
 }
 
 function requiredText(value: string, label: string) {
@@ -131,6 +140,12 @@ function mapCandidate(row: Record<string, unknown>): AnimalMediaCandidate {
     discoveryScore: row.discovery_score === null || row.discovery_score === undefined
       ? undefined
       : Number(row.discovery_score),
+    popularity: row.popularity === null || row.popularity === undefined
+      ? undefined
+      : Number(row.popularity),
+    visualLabels: row.visual_labels_json
+      ? JSON.parse(String(row.visual_labels_json)) as string[]
+      : undefined,
     thumbnailUrl: row.thumbnail_url ? String(row.thumbnail_url) : undefined,
     publishedAt: row.published_at ? String(row.published_at) : undefined,
     lastDiscoveredAt: row.last_discovered_at ? String(row.last_discovered_at) : undefined,
@@ -149,6 +164,7 @@ function mapDiscoverySource(row: Record<string, unknown>): AnimalDiscoverySource
     enabled: Boolean(row.enabled),
     intervalMinutes: Number(row.interval_minutes),
     maxResults: Number(row.max_results),
+    minimumPopularity: Number(row.minimum_popularity ?? 0),
     priority: Number(row.priority),
     status: row.status as AnimalDiscoverySourceStatus,
     lastCursor: row.last_cursor ? String(row.last_cursor) : undefined,
@@ -172,6 +188,51 @@ function mapDiscoveryRun(row: Record<string, unknown>): AnimalDiscoveryRun {
     insertedCount: Number(row.inserted_count),
     duplicateCount: Number(row.duplicate_count),
     lastError: row.last_error ? String(row.last_error) : undefined,
+  };
+}
+
+function mapVisualRule(row: Record<string, unknown>): AnimalVisualRule {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    requiredLabels: JSON.parse(String(row.required_labels_json)) as string[],
+    excludedLabels: JSON.parse(String(row.excluded_labels_json)) as string[],
+    minimumScore: Number(row.minimum_score),
+    minimumMatchingFrames: Number(row.minimum_matching_frames),
+    enabled: Boolean(row.enabled),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+function mapFeedSession(row: Record<string, unknown>): AnimalFeedSession {
+  return {
+    id: String(row.id),
+    sourceId: String(row.source_id),
+    status: row.status as AnimalFeedSessionStatus,
+    viewedCount: Number(row.viewed_count),
+    matchedCount: Number(row.matched_count),
+    startedAt: String(row.started_at),
+    finishedAt: row.finished_at ? String(row.finished_at) : undefined,
+    lastError: row.last_error ? String(row.last_error) : undefined,
+  };
+}
+
+function mapVideoObservation(row: Record<string, unknown>): AnimalVideoObservation {
+  return {
+    id: String(row.id),
+    sessionId: String(row.session_id),
+    ruleId: row.rule_id ? String(row.rule_id) : undefined,
+    sourceUrl: String(row.source_url),
+    title: String(row.title),
+    creatorName: String(row.creator_name),
+    creatorHandle: row.creator_handle ? String(row.creator_handle) : undefined,
+    evidenceFrames: JSON.parse(String(row.evidence_frames_json)) as AnimalEvidenceFrame[],
+    score: Number(row.score),
+    labels: JSON.parse(String(row.labels_json)) as string[],
+    status: row.status as AnimalVideoObservationStatus,
+    candidateId: row.candidate_id ? String(row.candidate_id) : undefined,
+    createdAt: String(row.created_at),
   };
 }
 
@@ -284,7 +345,12 @@ function validDiscoveryPlatform(value: string): value is AnimalMediaCandidate["s
 
 export function createAnimalDiscoverySource(input: CreateAnimalDiscoverySourceInput) {
   if (!validDiscoveryPlatform(input.platform)) throw new Error("发现平台无效");
-  if (input.kind !== "keyword" && input.kind !== "creator") throw new Error("发现类型无效");
+  if (input.kind !== "keyword" && input.kind !== "creator" && input.kind !== "recommendation") {
+    throw new Error("发现类型无效");
+  }
+  if (input.kind === "recommendation" && input.platform !== "tiktok") {
+    throw new Error("推荐流发现目前只支持 TikTok");
+  }
   const rawQueryOrUrl = requiredText(input.queryOrUrl, "关键词或创作者页面");
   const queryOrUrl = input.kind === "creator" && input.platform !== "youtube"
     ? normalizeAnimalCreatorPageUrl(input.platform, rawQueryOrUrl)
@@ -295,14 +361,18 @@ export function createAnimalDiscoverySource(input: CreateAnimalDiscoverySourceIn
   if (!Number.isInteger(input.maxResults) || input.maxResults < 1 || input.maxResults > 20) {
     throw new Error("单次结果数必须在 1 到 20 之间");
   }
+  if (!Number.isInteger(input.minimumPopularity ?? 0) || (input.minimumPopularity ?? 0) < 0) {
+    throw new Error("最低热度必须是非负整数");
+  }
   const now = new Date().toISOString();
   const id = randomUUID();
   getDatabase().prepare(`
     INSERT INTO animal_discovery_sources (
-      id, platform, kind, query_or_url, interval_minutes, max_results, priority,
+      id, platform, kind, query_or_url, interval_minutes, max_results, minimum_popularity, priority,
       status, next_run_at, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?)
   `).run(id, input.platform, input.kind, queryOrUrl, input.intervalMinutes, input.maxResults,
+    input.minimumPopularity ?? 0,
     Number.isFinite(input.priority) ? Math.trunc(input.priority!) : 0, now, now, now);
   return getAnimalDiscoverySource(id)!;
 }
@@ -444,9 +514,28 @@ export function importDiscoveredAnimalCandidates(sourceId: string, inputs: Disco
       db.prepare(`
         UPDATE animal_media_candidates
         SET last_discovered_at = ?, discovery_count = COALESCE(discovery_count, 0) + 1,
-          discovery_score = COALESCE(?, discovery_score), updated_at = ?
+          discovery_score = COALESCE(?, discovery_score),
+          popularity = COALESCE(?, popularity),
+          visual_labels_json = COALESCE(?, visual_labels_json),
+          title = CASE WHEN status = 'discovered_pending' THEN ? ELSE title END,
+          creator_name = CASE WHEN status = 'discovered_pending' THEN ? ELSE creator_name END,
+          creator_handle = CASE WHEN status = 'discovered_pending' THEN ? ELSE creator_handle END,
+          thumbnail_url = CASE WHEN status = 'discovered_pending' AND ? IS NOT NULL THEN ? ELSE thumbnail_url END,
+          updated_at = ?
         WHERE id = ?
-      `).run(input.discoveredAt ?? now, input.discoveryScore ?? null, now, String(existing.id));
+      `).run(
+        input.discoveredAt ?? now,
+        input.discoveryScore ?? null,
+        input.popularity ?? null,
+        input.visualLabels?.length ? JSON.stringify([...new Set(input.visualLabels)]) : null,
+        requiredText(input.title, "素材标题"),
+        requiredText(input.creatorName, "原作者"),
+        optionalText(input.creatorHandle) ?? null,
+        optionalText(input.thumbnailUrl) ?? null,
+        optionalText(input.thumbnailUrl) ?? null,
+        now,
+        String(existing.id),
+      );
       continue;
     }
     const id = randomUUID();
@@ -454,13 +543,14 @@ export function importDiscoveredAnimalCandidates(sourceId: string, inputs: Disco
       INSERT INTO animal_media_candidates (
         id, source_platform, external_id, source_url, title, creator_name, creator_handle,
         rights_basis, rights_note, status, discovery_source_id, discovery_method,
-        discovery_score, thumbnail_url, published_at, last_discovered_at, discovery_count,
+        discovery_score, popularity, visual_labels_json, thumbnail_url, published_at, last_discovered_at, discovery_count,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'unknown', '', 'discovered_pending', ?, ?, ?, ?, ?, ?, 1, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'unknown', '', 'discovered_pending', ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
     `).run(id, parsed.platform, parsed.externalId, parsed.normalizedUrl,
       requiredText(input.title, "素材标题"), requiredText(input.creatorName, "原作者"),
       optionalText(input.creatorHandle) ?? null, sourceId, input.discoveryMethod ??
       (source.platform === "youtube" ? "youtube_api" : "browser"), input.discoveryScore ?? null,
+      input.popularity ?? null, input.visualLabels?.length ? JSON.stringify([...new Set(input.visualLabels)]) : null,
       optionalText(input.thumbnailUrl) ?? null, optionalText(input.publishedAt) ?? null,
       input.discoveredAt ?? now, now, now);
     inserted += 1;
@@ -486,7 +576,7 @@ export function reviewAnimalCandidate(id: string, action: "approve" | "reject") 
 
 export function updateAnimalCandidate(
   id: string,
-  changes: { status?: AnimalMediaCandidateStatus; lastError?: string },
+  changes: { status?: AnimalMediaCandidateStatus; lastError?: string; thumbnailUrl?: string },
 ) {
   const assignments: string[] = [];
   const values: Array<string | null> = [];
@@ -497,6 +587,10 @@ export function updateAnimalCandidate(
   if (changes.lastError !== undefined) {
     assignments.push("last_error = ?");
     values.push(changes.lastError || null);
+  }
+  if (changes.thumbnailUrl !== undefined) {
+    assignments.push("thumbnail_url = ?");
+    values.push(changes.thumbnailUrl || null);
   }
   if (assignments.length === 0) return false;
   assignments.push("updated_at = ?");
@@ -828,6 +922,126 @@ export function updateAnimalEmailDelivery(
   return result.changes > 0;
 }
 
+export function createAnimalVisualRule(input: {
+  name: string;
+  requiredLabels: string[];
+  excludedLabels: string[];
+  minimumScore: number;
+  minimumMatchingFrames: number;
+}) {
+  const requiredLabels = input.requiredLabels.map((item) => requiredText(item, "必需标签"));
+  const excludedLabels = input.excludedLabels.map((item) => requiredText(item, "排除标签"));
+  if (!(input.minimumScore >= 0 && input.minimumScore <= 1)) throw new Error("视觉规则最低分必须在 0 到 1 之间");
+  if (!Number.isInteger(input.minimumMatchingFrames) || input.minimumMatchingFrames < 1 || input.minimumMatchingFrames > 5) {
+    throw new Error("视觉规则命中帧数必须在 1 到 5 之间");
+  }
+  const id = randomUUID();
+  const now = new Date().toISOString();
+  getDatabase().prepare(`
+    INSERT INTO animal_visual_rules (
+      id, name, required_labels_json, excluded_labels_json, minimum_score, minimum_matching_frames,
+      enabled, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+  `).run(id, requiredText(input.name, "视觉规则名称"), JSON.stringify(requiredLabels), JSON.stringify(excludedLabels),
+    input.minimumScore, input.minimumMatchingFrames, now, now);
+  return mapVisualRule(getDatabase().prepare("SELECT * FROM animal_visual_rules WHERE id = ?").get(id) as Record<string, unknown>);
+}
+
+export function getAnimalVisualRule(id: string) {
+  const row = getDatabase().prepare("SELECT * FROM animal_visual_rules WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+  return row ? mapVisualRule(row) : undefined;
+}
+
+export function listAnimalVisualRules() {
+  const rows = getDatabase().prepare("SELECT * FROM animal_visual_rules ORDER BY created_at DESC").all() as Record<string, unknown>[];
+  return rows.map(mapVisualRule);
+}
+
+export function createAnimalFeedSession(sourceId: string) {
+  const source = getAnimalDiscoverySource(sourceId);
+  if (!source) throw new Error("自动发现来源不存在");
+  if (source.platform !== "tiktok" || source.kind !== "recommendation") {
+    throw new Error("只有 TikTok 推荐流来源可以创建刷流会话");
+  }
+  const id = randomUUID();
+  const now = new Date().toISOString();
+  getDatabase().prepare(`
+    INSERT INTO animal_feed_sessions (id, source_id, status, started_at)
+    VALUES (?, ?, 'running', ?)
+  `).run(id, sourceId, now);
+  return getAnimalFeedSession(id)!;
+}
+
+export function getAnimalFeedSession(id: string) {
+  const row = getDatabase().prepare("SELECT * FROM animal_feed_sessions WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+  return row ? mapFeedSession(row) : undefined;
+}
+
+export function listAnimalFeedSessions(sourceId?: string) {
+  const rows = sourceId
+    ? getDatabase().prepare("SELECT * FROM animal_feed_sessions WHERE source_id = ? ORDER BY started_at DESC").all(sourceId)
+    : getDatabase().prepare("SELECT * FROM animal_feed_sessions ORDER BY started_at DESC").all();
+  return (rows as Record<string, unknown>[]).map(mapFeedSession);
+}
+
+export function finishAnimalFeedSession(id: string, input: {
+  status: Exclude<AnimalFeedSessionStatus, "running">;
+  viewedCount: number;
+  matchedCount: number;
+  lastError?: string;
+}) {
+  const now = new Date().toISOString();
+  const result = getDatabase().prepare(`
+    UPDATE animal_feed_sessions
+    SET status = ?, viewed_count = ?, matched_count = ?, finished_at = ?, last_error = ?
+    WHERE id = ?
+  `).run(input.status, input.viewedCount, input.matchedCount, now, input.lastError ?? null, id);
+  if (result.changes === 0) throw new Error("刷流会话不存在");
+  return getAnimalFeedSession(id)!;
+}
+
+export function recordAnimalVideoObservation(input: {
+  sessionId: string;
+  ruleId?: string;
+  sourceUrl: string;
+  title: string;
+  creatorName: string;
+  creatorHandle?: string;
+  evidenceFrames: AnimalEvidenceFrame[];
+  score: number;
+  labels: string[];
+  status: AnimalVideoObservationStatus;
+  candidateId?: string;
+}) {
+  if (!getAnimalFeedSession(input.sessionId)) throw new Error("刷流会话不存在");
+  if (input.ruleId && !getAnimalVisualRule(input.ruleId)) throw new Error("视觉规则不存在");
+  parseAnimalSourceUrl(input.sourceUrl);
+  if (input.evidenceFrames.length < 1 || input.evidenceFrames.length > 5) throw new Error("证据帧数量必须在 1 到 5 之间");
+  if (!input.evidenceFrames.every((frame) => frame.path.startsWith("/generated/animal/") && frame.seconds >= 0)) {
+    throw new Error("证据帧路径或时间无效");
+  }
+  if (!(input.score >= 0 && input.score <= 1)) throw new Error("视觉评分必须在 0 到 1 之间");
+  const id = randomUUID();
+  const now = new Date().toISOString();
+  getDatabase().prepare(`
+    INSERT INTO animal_video_observations (
+      id, session_id, rule_id, source_url, title, creator_name, creator_handle,
+      evidence_frames_json, score, labels_json, status, candidate_id, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(id, input.sessionId, input.ruleId ?? null, parseAnimalSourceUrl(input.sourceUrl).normalizedUrl,
+    requiredText(input.title, "视频标题"), requiredText(input.creatorName, "原作者"), optionalText(input.creatorHandle) ?? null,
+    JSON.stringify(input.evidenceFrames), input.score, JSON.stringify(input.labels), input.status,
+    input.candidateId ?? null, now);
+  return mapVideoObservation(getDatabase().prepare("SELECT * FROM animal_video_observations WHERE id = ?").get(id) as Record<string, unknown>);
+}
+
+export function listAnimalVideoObservations(sessionId?: string) {
+  const rows = sessionId
+    ? getDatabase().prepare("SELECT * FROM animal_video_observations WHERE session_id = ? ORDER BY created_at DESC").all(sessionId)
+    : getDatabase().prepare("SELECT * FROM animal_video_observations ORDER BY created_at DESC").all();
+  return (rows as Record<string, unknown>[]).map(mapVideoObservation);
+}
+
 export function getAnimalDashboardSnapshot(): AnimalDashboardSnapshot {
   return {
     candidates: listAnimalCandidates(),
@@ -835,5 +1049,8 @@ export function getAnimalDashboardSnapshot(): AnimalDashboardSnapshot {
     emailDeliveries: listAnimalEmailDeliveries(),
     discoverySources: listAnimalDiscoverySources(),
     discoveryRuns: listAnimalDiscoveryRuns(),
+    feedSessions: listAnimalFeedSessions(),
+    videoObservations: listAnimalVideoObservations(),
+    visualRules: listAnimalVisualRules(),
   };
 }

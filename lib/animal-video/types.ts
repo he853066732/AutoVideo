@@ -12,7 +12,7 @@ export type AnimalMediaCandidateStatus =
   | "rejected"
   | "failed";
 
-export type AnimalDiscoveryKind = "keyword" | "creator";
+export type AnimalDiscoveryKind = "keyword" | "creator" | "recommendation";
 
 export type AnimalDiscoverySourceStatus = "ready" | "running" | "paused" | "failed";
 
@@ -33,6 +33,53 @@ export type AnimalEditProjectStatus =
   | "failed";
 
 export type AnimalEmailDeliveryStatus = "queued" | "sending" | "sent" | "failed";
+
+export type AnimalFeedSessionStatus = "running" | "succeeded" | "partial" | "paused" | "failed";
+export type AnimalVideoObservationStatus = "observed" | "matched" | "rejected" | "imported";
+
+export interface AnimalEvidenceFrame {
+  path: string;
+  seconds: number;
+}
+
+export interface AnimalVisualRule {
+  id: string;
+  name: string;
+  requiredLabels: string[];
+  excludedLabels: string[];
+  minimumScore: number;
+  minimumMatchingFrames: number;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AnimalFeedSession {
+  id: string;
+  sourceId: string;
+  status: AnimalFeedSessionStatus;
+  viewedCount: number;
+  matchedCount: number;
+  startedAt: string;
+  finishedAt?: string;
+  lastError?: string;
+}
+
+export interface AnimalVideoObservation {
+  id: string;
+  sessionId: string;
+  ruleId?: string;
+  sourceUrl: string;
+  title: string;
+  creatorName: string;
+  creatorHandle?: string;
+  evidenceFrames: AnimalEvidenceFrame[];
+  score: number;
+  labels: string[];
+  status: AnimalVideoObservationStatus;
+  candidateId?: string;
+  createdAt: string;
+}
 
 export interface AnimalMediaAsset {
   id: string;
@@ -63,8 +110,10 @@ export interface AnimalMediaCandidate {
   updatedAt: string;
   asset?: AnimalMediaAsset;
   discoverySourceId?: string;
-  discoveryMethod?: "manual" | "youtube_api" | "browser";
+  discoveryMethod?: "manual" | "youtube_api" | "browser" | "feed";
   discoveryScore?: number;
+  popularity?: number;
+  visualLabels?: string[];
   thumbnailUrl?: string;
   publishedAt?: string;
   lastDiscoveredAt?: string;
@@ -79,6 +128,7 @@ export interface AnimalDiscoverySource {
   enabled: boolean;
   intervalMinutes: number;
   maxResults: number;
+  minimumPopularity: number;
   priority: number;
   status: AnimalDiscoverySourceStatus;
   lastCursor?: string;
@@ -148,4 +198,7 @@ export interface AnimalDashboardSnapshot {
   emailDeliveries: AnimalEmailDelivery[];
   discoverySources: AnimalDiscoverySource[];
   discoveryRuns: AnimalDiscoveryRun[];
+  feedSessions?: AnimalFeedSession[];
+  videoObservations?: AnimalVideoObservation[];
+  visualRules?: AnimalVisualRule[];
 }

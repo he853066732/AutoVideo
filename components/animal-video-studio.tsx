@@ -55,6 +55,10 @@ interface ClipSettings {
   outSeconds: number;
 }
 
+export function discoverySourceRequest(kind: AnimalDiscoveryKind, queryOrUrl: string) {
+  return kind === "recommendation" ? "for-you" : queryOrUrl;
+}
+
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     ...init,
@@ -94,6 +98,8 @@ export function AnimalVideoStudio({
   const [discoveryKind, setDiscoveryKind] = useState<AnimalDiscoveryKind>("keyword");
   const [discoveryQuery, setDiscoveryQuery] = useState("");
   const [discoveryInterval, setDiscoveryInterval] = useState(60);
+  const [minimumPopularity, setMinimumPopularity] = useState(0);
+  const [libraryCategory, setLibraryCategory] = useState("all");
   const [discoveryRights, setDiscoveryRights] = useState<Record<string, {
     rightsBasis: Exclude<AnimalRightsBasis, "unknown">;
     rightsNote: string;
@@ -154,6 +160,15 @@ export function AnimalVideoStudio({
       outSeconds: clips[candidate.id]!.outSeconds,
     })), [clips, snapshot.candidates]);
 
+  const libraryCategories = useMemo(() => [...new Set(snapshot.candidates.map((candidate) => (
+    candidate.visualLabels?.find((label) => label.startsWith("大类:")) ?? "未分类"
+  )))].sort(), [snapshot.candidates]);
+
+  const visibleCandidates = useMemo(() => snapshot.candidates.filter((candidate) => (
+    libraryCategory === "all"
+    || (candidate.visualLabels?.find((label) => label.startsWith("大类:")) ?? "未分类") === libraryCategory
+  )), [libraryCategory, snapshot.candidates]);
+
   const importSource = () => execute("导入素材", async () => {
     await requestJson("/api/animal-videos", {
       method: "POST",
@@ -203,9 +218,10 @@ export function AnimalVideoStudio({
       body: JSON.stringify({
         platform: discoveryPlatform,
         kind: discoveryKind,
-        queryOrUrl: discoveryQuery,
+        queryOrUrl: discoverySourceRequest(discoveryKind, discoveryQuery),
         intervalMinutes: discoveryInterval,
         maxResults: 10,
+        minimumPopularity: discoveryKind === "recommendation" ? minimumPopularity : 0,
       }),
     });
     setDiscoveryQuery("");
@@ -213,6 +229,14 @@ export function AnimalVideoStudio({
 
   const runDiscoverySource = (id: string) => execute("扫描发现来源", async () => {
     await requestJson(`/api/animal-discovery-sources/${id}/run`, { method: "POST" });
+  });
+
+  const openDiscoveryLogin = () => execute("打开登录浏览器", async () => {
+    if (discoveryPlatform === "youtube") throw new Error("YouTube 使用官方 API，不需要浏览器登录");
+    await requestJson("/api/animal-discovery-login", {
+      method: "POST",
+      body: JSON.stringify({ platform: discoveryPlatform }),
+    });
   });
 
   const rightsFor = (candidate: AnimalMediaCandidate) => discoveryRights[candidate.id] ?? {
@@ -285,7 +309,7 @@ export function AnimalVideoStudio({
   return (
     <section className="animal-studio">
       <div className="panel-heading compact">
-        <div><span className="section-kicker">ANIMAL PRODUCTION</span><h2>可爱动物素材</h2></div>
+        <div><span className="section-kicker">MEDIA PRODUCTION</span><h2>分类素材库</h2></div>
         <div className="source-chip-row">
           {Object.values(PLATFORM_LABELS).map((label) => <span key={label}>{label}</span>)}
         </div>
@@ -299,17 +323,26 @@ export function AnimalVideoStudio({
         <form onSubmit={(event) => { event.preventDefault(); createDiscoverySource(); }}>
           <div className="animal-form-row">
             <label>平台<select value={discoveryPlatform} onChange={(event) => setDiscoveryPlatform(event.target.value as AnimalSourcePlatform)}>{Object.entries(PLATFORM_LABELS).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
-            <label>来源类型<select value={discoveryKind} onChange={(event) => setDiscoveryKind(event.target.value as AnimalDiscoveryKind)}><option value="keyword">关键词</option><option value="creator">创作者页/频道</option></select></label>
+            <label>来源类型<select value={discoveryKind} onChange={(event) => setDiscoveryKind(event.target.value as AnimalDiscoveryKind)}><option value="keyword">关键词</option><option value="creator">创作者页/频道</option>{discoveryPlatform === "tiktok" && <option value="recommendation">授权推荐流</option>}</select></label>
           </div>
           <div className="animal-form-row">
-            <label>{discoveryKind === "keyword" ? "关键词" : "频道 ID 或创作者页面"}<input value={discoveryQuery} maxLength={240} onChange={(event) => setDiscoveryQuery(event.target.value)} required /></label>
+            {discoveryKind === "recommendation" ? (
+              <p className="animal-feed-note">将使用你的 TikTok 授权推荐流。</p>
+            ) : (
+              <label>{discoveryKind === "keyword" ? "关键词" : "频道 ID 或创作者页面"}<input value={discoveryQuery} maxLength={240} onChange={(event) => setDiscoveryQuery(event.target.value)} required /></label>
+            )}
             <label>扫描间隔（分钟）<input type="number" min="15" max="1440" value={discoveryInterval} onChange={(event) => setDiscoveryInterval(Number(event.target.value))} required /></label>
+            {discoveryKind === "recommendation" && <label>最低热度（点赞）<input type="number" min="0" step="1" value={minimumPopularity} onChange={(event) => setMinimumPopularity(Number(event.target.value))} required /></label>}
           </div>
-          <button className="primary-button" type="submit" disabled={isPending}>添加发现来源</button>
+          <div className="animal-card-actions">
+            <button className="ghost-button" type="button" disabled={isPending || discoveryPlatform === "youtube"} onClick={openDiscoveryLogin}>打开登录浏览器</button>
+            <button className="primary-button" type="submit" disabled={isPending}>添加发现来源</button>
+          </div>
+          {discoveryPlatform !== "youtube" && <small>完成登录或验证后，请关闭该浏览器窗口，再点击“立即扫描”。</small>}
         </form>
         <div className="animal-discovery-list">
           {snapshot.discoverySources.map((source) => <div className="animal-discovery-source" key={source.id}>
-            <div><strong>{PLATFORM_LABELS[source.platform]} · {source.kind === "keyword" ? "关键词" : "创作者"}</strong><small>{source.queryOrUrl} · 每 {source.intervalMinutes} 分钟</small>{source.lastError && <small className="animal-error">{source.lastError}</small>}</div>
+            <div><strong>{PLATFORM_LABELS[source.platform]} · {source.kind === "keyword" ? "关键词" : source.kind === "creator" ? "创作者" : "授权推荐流"}</strong><small>{source.queryOrUrl} · 每 {source.intervalMinutes} 分钟{source.kind === "recommendation" ? ` · 最低热度 ${source.minimumPopularity.toLocaleString()}` : ""}</small>{source.lastError && <small className="animal-error">{source.lastError}</small>}</div>
             <button className="ghost-button" disabled={isPending || source.status === "running"} onClick={() => runDiscoverySource(source.id)}>立即扫描</button>
           </div>)}
           {snapshot.discoverySources.length === 0 && <small>尚未配置自动发现来源。</small>}
@@ -343,11 +376,22 @@ export function AnimalVideoStudio({
         </form>
       </div>
 
+      <div className="animal-card-actions">
+        <label>素材分类<select value={libraryCategory} onChange={(event) => setLibraryCategory(event.target.value)}><option value="all">全部分类</option>{libraryCategories.map((category) => <option value={category} key={category}>{category}</option>)}</select></label>
+      </div>
       <div className="animal-candidate-list">
-        {snapshot.candidates.map((candidate) => {
+        {visibleCandidates.map((candidate) => {
           const clip = clips[candidate.id] ?? initialClip(candidate);
           return (
             <article className="animal-candidate-card" key={candidate.id}>
+              <div className="animal-thumbnail">
+                {candidate.thumbnailUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element -- Platform image domains are discovered at runtime and cannot be safely preconfigured.
+                  <img src={candidate.thumbnailUrl} alt={`${candidate.title} 封面`} loading="lazy" referrerPolicy="no-referrer" />
+                ) : (
+                  <span>暂无预览</span>
+                )}
+              </div>
               <div className={`animal-platform ${candidate.sourcePlatform}`}>{PLATFORM_LABELS[candidate.sourcePlatform]}</div>
               <div className="animal-candidate-body">
                 <div className="animal-card-heading">
@@ -355,6 +399,8 @@ export function AnimalVideoStudio({
                   <span className={`status ${candidate.status}`}>{STATUS_LABELS[candidate.status]}</span>
                 </div>
                 <p>{candidate.rightsNote || "尚未填写权利说明"}</p>
+                {candidate.visualLabels?.length ? <small>分类：{candidate.visualLabels.join(" · ")}</small> : null}
+                {candidate.popularity !== undefined ? <small>热度：{candidate.popularity.toLocaleString()}</small> : null}
                 <a href={candidate.sourceUrl} target="_blank" rel="noreferrer">打开原始来源</a>
                 {candidate.lastError && <p className="animal-error">{candidate.lastError}</p>}
                 {candidate.status === "discovered_pending" && candidate.rightsBasis === "unknown" && (
@@ -371,10 +417,12 @@ export function AnimalVideoStudio({
                     <button className="ghost-button" disabled={isPending || !rightsFor(candidate).rightsNote.trim()} onClick={() => updateDiscoveredRights(candidate)}>保存授权记录</button>
                   </div>
                 )}
-                {(["review_pending", "discovered_pending"] as const).includes(candidate.status as "review_pending" | "discovered_pending") && candidate.rightsBasis !== "unknown" && (
+                {(["review_pending", "discovered_pending"] as const).includes(candidate.status as "review_pending" | "discovered_pending") && (
                   <div className="animal-card-actions">
                     <button className="ghost-button danger" disabled={isPending} onClick={() => review(candidate, "reject")}>忽略</button>
-                    <button className="primary-button" disabled={isPending} onClick={() => review(candidate, "approve")}>确认授权并通过</button>
+                    {candidate.rightsBasis !== "unknown" && (
+                      <button className="primary-button" disabled={isPending} onClick={() => review(candidate, "approve")}>确认授权并通过</button>
+                    )}
                   </div>
                 )}
                 {candidate.discoveryMethod && candidate.discoveryMethod !== "manual" && <small>自动发现 · {candidate.discoveryMethod === "youtube_api" ? "YouTube 官方搜索" : "浏览器页面"}</small>}
@@ -393,7 +441,8 @@ export function AnimalVideoStudio({
             </article>
           );
         })}
-        {snapshot.candidates.length === 0 && <div className="empty-state">粘贴第一条已获许可的动物视频链接。</div>}
+        {snapshot.candidates.length === 0 && <div className="empty-state">粘贴第一条已获许可的视频链接。</div>}
+        {snapshot.candidates.length > 0 && visibleCandidates.length === 0 && <div className="empty-state">该分类暂时没有素材。</div>}
       </div>
 
       <div className="animal-project-builder">
