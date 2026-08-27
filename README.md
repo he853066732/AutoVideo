@@ -1,49 +1,20 @@
-# 拾光台：视频制作与交付工作台
+# TikTok 视觉选片与自动剪辑
 
-本地运行的视频生产工作流，分为“制作中心”和“发布中心”。制作中心保留原有 PTT 热点成片流程，并新增可爱动物素材的授权登记、下载、片段剪辑和横竖双版合成；发布中心第一版仍用邮件交付。X 代码和历史数据保留，但默认完全阻断。
+这个项目现在只维护一条流程：自动浏览 TikTok 推荐流，截取三帧证据交给图像模型识别，将命中内容分类写入本地素材库，再从已下载素材中自动生成横版和竖版合辑。
 
-## 第一版新增：可爱动物视频
+## 流程
 
-- 来源：支持粘贴 YouTube、TikTok、抖音和小红书的标准链接或分享短链接。
-- 权利门槛：每条素材必须记录“本人拥有、作者授权、许可素材”之一；权利依据未知时不能审核和下载。
-- 素材处理：审核通过后由 `yt-dlp` 下载单条视频，再用 `ffprobe` 校验视频流、时长、尺寸和声音，并用 SHA-256 拦截重复文件。
-- 剪辑：一次选择 1～5 段，逐段设置入点和出点，总时长不超过 60 秒。模板 `animal_compilation_v1` 会输出 1920×1080 横版和 1080×1920 竖版；竖版使用模糊背景并将原画等比居中，不强行裁掉动物主体。
-- 来源留档：每个项目同时生成 `sources.json`，记录原作者、原链接、平台和授权说明。
-- 交付：横版与竖版仍分两封邮件发送，来源清单随邮件附带。发布中心只负责交付，不自动登录或操作社交平台账号。
+1. Playwright 复用 `data/discovery-browser-profiles/tiktok/` 的本机 TikTok 登录会话浏览推荐流。
+2. 每条视频保留三帧证据，由 Gemini 或本机兼容 OpenAI Chat Completions 的视觉模型识别。
+3. 识别分数、标签、作者、热度、原链接和证据帧写入 SQLite。
+4. 在工作台确认素材使用权后，使用 `yt-dlp` 下载并通过 `ffprobe` 校验、SHA-256 去重后入库。
+5. 从素材库自动选取 1～5 条，使用 FFmpeg 生成 1920×1080 横版和 1080×1920 竖版。
 
-## 可爱动物自动发现
+视觉识别不等于获得素材使用权，因此“识别入候选库”和“下载入素材库”之间保留一次授权确认。
 
-制作中心的“自动发现”可把关键词或创作者来源定时写入动物素材候选池：
+## 启动
 
-- YouTube 使用官方 Data API 搜索视频元数据。需要在 `.env.local` 设置 `YOUTUBE_DATA_API_KEY`；该接口只用于发现，不用于下载或保存公开视频。
-- TikTok、抖音和小红书使用各自独立的本机浏览器会话，只读取用户正常可见的页面链接和文字。首次使用或遇到登录/安全验证时，请在打开的浏览器内手动处理；系统不会绕过验证码、DRM、付费或其他访问控制。
-- 自动发现的候选默认没有权利依据，必须在工作台确认“本人拥有、作者授权或许可素材”后，才可进入既有下载和剪辑流程。
-
-可在工作台添加来源后点击“立即扫描”，也可在终端运行一次到期来源：
-
-```powershell
-npm.cmd run animal:discover
-# 或按来源 ID 扫描
-npm.cmd run animal:discover -- --source <来源ID>
-```
-
-浏览器会话位于 `data/discovery-browser-profiles/`，不要提交其中的登录数据。下载仍取决于素材授权、平台可用性和下载器兼容性；失败时请让已授权作者交付原始文件。
-
-## 当前范围
-
-- X：当前关闭；不扫描、不展示、不生成成片、不进入发布队列。只有显式设置 `ENABLE_X_PIPELINE=1` 才会重新启用。
-- PTT：每次从官方 `hotboards.html` 动态读取全部热门看板，不使用固定板块白名单；每个热门看板从当前首页选择推文数最高的 1 篇有效帖子。
-- 主题：已知科技、游戏看板保留原分类，其余看板统一归为“综合热点”；普通标题不要求命中科技或游戏关键词。
-- 门槛与排序：先用 PTT 看板净推热度做低成本预筛，并在抓正文前排除已经完成邮件投递或发布的帖子；未完成候选会在后续轮次刷新评论数据。通过后按评论总数、评论人数、增长速度、平均长度和低重复度计算最终评论热度。大陆相关性只用于评论热度同分时的次级排序。
-- 排除：政治军事、盗版外挂、赌博金融、未成年人风险、普通人指控和个人信息。
-- 视频：同一内容生成两份母版——B站使用 1920×1080 横屏，抖音和视频号共用 1080×1920 竖屏；横竖版都从原始内容重新排版，长正文按真实画布容量分页，不再缩成一张小字长截图。最多 100 条评论，成片硬性不超过 5 分钟，只有背景音乐，不生成旁白。
-- 屏蔽词：PTT 标题、正文和评论按本地词表打码；“中国/中國”显示为“大陆”，“台湾/台灣/臺灣”显示为替换图片，用户名保持原样。
-- 标题与封面：B站、抖音标题固定为 `《湾湾阴间论坛热议：《原标题》》`，视频号固定为 `《论坛热议：《原标题》》`；原标题会先清理 `Re:`、`Fw:`、PTT 分类前缀和屏蔽词，横竖版分别直接使用对应视频第一屏作为封面。
-- 投递：每轮最多选择本轮评论热度最高的 1 篇新帖；横版和竖版分两封邮件发送到 `853066732@qq.com`，避免单封附件过大。三平台浏览器发布代码仅作为旧手动工具保留，不再由定时器调用。
-
-## 本地启动
-
-需要 Node.js 22.13 或更高版本；视频生成仍会使用本机 Chrome 或 Edge。
+需要 Node.js 22.13+、Chrome 或 Edge，以及可用的 `yt-dlp`：
 
 ```powershell
 npm.cmd install
@@ -51,136 +22,43 @@ Copy-Item -LiteralPath .env.example -Destination .env.local
 npm.cmd run dev
 ```
 
-在 Windows 上，`npm.cmd run dev` 和 `npm.cmd run start` 会自动读取已启用的系统代理，并让 Node.js 外网请求通过该代理；无需手动设置 `HTTPS_PROXY`。代理软件需要保持运行。
+打开 `http://localhost:3000`。首次运行先点击“打开登录浏览器”完成 TikTok 登录或安全验证，然后关闭该浏览器并点击“运行识别”。
 
-安装动物素材下载器（首次使用动物视频功能时需要）：
+## 视觉模型
 
-```powershell
-py -m pip install --upgrade yt-dlp
-yt-dlp --version
+Gemini：
+
+```dotenv
+ANIMAL_VISION_PROVIDER=gemini
+GEMINI_API_KEY=
+GEMINI_VISION_MODEL=gemini-2.5-flash-lite
 ```
 
-默认从 `PATH` 调用 `yt-dlp`。如果可执行文件不在 `PATH`，请把绝对路径写入 `.env.local` 的 `MEDIA_DOWNLOADER_PATH`。部分平台可能要求登录态；只对你有权使用的素材导出 Netscape 格式 cookies，并通过 `MEDIA_DOWNLOADER_COOKIES_PATH` 指向该文件。cookies、授权证明和下载素材都不要提交到版本库。
+本机模型（例如 LM Studio 中的 Qwen VL）：
 
-打开 `http://localhost:3000`，顶部可以切换制作中心和发布中心。PTT 可实时采集；X 默认关闭，不影响 PTT 或动物视频工作流。
-
-## 配置 QQ 邮箱
-
-打开 QQ 邮箱的 SMTP 服务，生成“授权码”，然后只在本机 `.env.local` 中填写：
-
-```powershell
-EMAIL_SMTP_AUTH_CODE=你的QQ邮箱SMTP授权码
+```dotenv
+ANIMAL_VISION_PROVIDER=local
+LOCAL_VISION_BASE_URL=http://127.0.0.1:1234/v1
+LOCAL_VISION_MODEL=qwen2.5-vl-7b-q4
+LOCAL_VISION_API_KEY=
 ```
 
-不要填写 QQ 登录密码，也不要把 `.env.local` 提交到版本库。可先检查配置，不会发信：
+## 命令行自动运行
+
+先在网页中至少创建一个 TikTok 推荐流来源并完成需人工处理的登录、授权确认：
 
 ```powershell
-npm.cmd run email:dry-run
+npm.cmd run pipeline:run
+npm.cmd run pipeline:run -- --source <来源ID> --clips 3 --seconds 8
 ```
 
-## 定时扫描与自动邮件
-
-另开一个终端运行：
-
-PTT 由 Codex 本地自动任务每20分钟执行一次 `npm run email:cycle`。系统先排除已经完成邮件投递或发布的帖子和低于论坛预筛门槛的帖子；未完成候选会刷新评论与热度并继续参加排序。系统再从达到评论热度与最低可展示评论数的本轮候选中选择评论热度最高的一篇，生成横竖双版视频后分别发送两封邮件。没有合格候选、全部低于任一门槛或缺少 SMTP 授权码时不会发送。
-
-也可以手动检查或执行邮件任务：
-
-```powershell
-npm.cmd run email:dry-run # 检查配置，不发送
-npm.cmd run email:once    # 处理一条已排队邮件任务
-npm.cmd run email:cycle   # 立即扫描、选择、成片并投递一次
-```
-
-## 配置
-
-在 `.env.local` 中填写：
-
-- `ENABLE_X_PIPELINE`：默认 `0`，完整阻断 X；只有以后需要恢复时才设为 `1`。
-- `X_BEARER_TOKEN`、`X_SEARCH_QUERY`：仅在重新启用 X 后使用。
-- `AI_BASE_URL`、`AI_API_KEY`、`AI_MODEL`：OpenAI-compatible 翻译服务。
-- `PTT_BACKGROUND_MUSIC_PATH`、`X_BACKGROUND_MUSIC_PATH`：各平台固定使用的 MP3、WAV 等音乐文件，支持绝对路径或项目内相对路径。PTT 留空时固定使用已经选定的 `assets/music/ptt-default.mp3`（Classical 3，Jonny S.）。
-- `BACKGROUND_MUSIC_PATH`：平台未单独指定时使用的通用背景音乐；PTT 和通用路径均留空时使用上述 PTT 默认曲目，X 和通用路径均留空时使用内置氛围音乐。
-- `BACKGROUND_MUSIC_VOLUME`：背景音乐音量，默认 `0.16`，有效范围 `0`～`1`。
-- `SOURCE_PAGE_SECONDS`：原帖页最低显示时间，默认 `5` 秒。
-- `COMMENT_PAGE_SECONDS`：每页评论最低显示时间，默认 `4` 秒。
-- `READING_CHARACTERS_PER_SECOND`：阅读速度基准，默认每秒 `10` 个可读字符；空白忽略，长网址按“网址”计数。
-- `SOURCE_PAGE_MAX_SECONDS`：原帖页最长显示时间，默认 `30` 秒。
-- `COMMENT_PAGE_MAX_SECONDS`：单页评论最长显示时间，默认 `20` 秒。
-- `VIDEO_MAX_SECONDS`：单条成片的总时长上限，默认且最高为 `300` 秒；可以配置得更短，不能放宽到 5 分钟以上。
-- `PTT_COMMENTS_PER_PAGE`：PTT 横版每页评论数，默认 `6` 条；竖版以此为基础按 1080×1920 画布的实际内容高度自动增加每页条数，并重新均衡尾页。
-- `X_COMMENTS_PER_PAGE`：仅在重新启用 X 后使用。
-- `BLOCKED_WORDS_PATH`：屏蔽词配置，一行一个词；留空使用 `config/blocked-words.txt`。
-- `PTT_TAIWAN_REPLACEMENT_IMAGE`：“台湾/台灣/臺灣”替换图片；留空使用 `assets/masks/taiwan-replacement.jpg`。
-- `MAINLAND_RELEVANCE_KEYWORDS_PATH`：大陆相关性关键词，一行一个；留空使用 `config/mainland-relevance-keywords.txt`。只在评论热度同分时用于次级排序。
-- `MAINLAND_RELEVANCE_WEIGHT`：保留给通用评分兼容；当前 PTT 评论热度与选帖不叠加该权重。
-- `PTT_MIN_FORUM_HEAT`：抓文章正文前使用的 PTT 看板净推热度门槛，默认 `10`；设为 `0` 可关闭论坛预筛。
-- `PTT_MIN_HOT_SCORE`：五项评论指标计算后的最终热度门槛，默认 `65`；设为 `0` 可关闭最终热度限制。
-- `PTT_MIN_COMMENTS`：过滤后可展示评论的最低数量，默认 `10`；设为 `0` 可单独关闭评论限制。旧候选低于任一门槛时只从工作台隐藏，不删除记录。
-- `EMAIL_ENABLED`：默认 `1`；设为 `0` 可暂停邮件投递但保留扫描。
-- `EMAIL_RECIPIENT`：收件邮箱，默认 `853066732@qq.com`。
-- `EMAIL_SMTP_HOST`、`EMAIL_SMTP_PORT`、`EMAIL_SMTP_SECURE`：QQ SMTP 默认使用 `smtp.qq.com:465` 和 TLS。
-- `EMAIL_SMTP_USER`：发件邮箱，默认同样为 `853066732@qq.com`。
-- `EMAIL_SMTP_AUTH_CODE`：QQ 邮箱 SMTP 授权码；缺少时不渲染、不发送。
-- `EMAIL_MAX_ATTACHMENT_MB`：单封邮件的原始附件上限，默认 `18`MB，为邮件编码膨胀预留空间。
-- `MEDIA_DOWNLOADER_PATH`：动物素材下载器命令或绝对路径，默认 `yt-dlp`。
-- `MEDIA_DOWNLOADER_COOKIES_PATH`：可选的 Netscape cookies 文件，仅用于你已获权使用且需要登录态的素材。
-- `FFPROBE_PATH`：可选的 `ffprobe` 可执行文件；留空使用项目依赖自带版本。
-
-每页时长会按可读字符数和内容条数独立计算，并限制在对应的最短、最长时间内，再向上取整到 `0.5` 秒。横竖版会根据各自的评论分页分别生成时间线；若首屏与全部评论页的首选时长合计超过 5 分钟，各页会按原有阅读时间比例统一压缩，最终成片不会超过 `VIDEO_MAX_SECONDS`，也不会超过 300 秒。
-- 评论热度使用五项加权：评论总数 30%、评论人数 25%、增长速度 25%、平均长度 10%、低重复度 10%，结果限制在 0～99。
-- 评论总数和评论人数使用对数归一化；增长速度按“评论数 ÷ 发帖小时数”计算；平均长度去除空白、标点和符号后统计；重复度越高得分越低。
-- 最终按评论热度降序选择；只有热度完全相同时，才按大陆相关性和发布时间依次排序。
-- 当前屏蔽规则作用于 PTT 标题、正文和评论正文，用户名保持原样。
-- 横版邮件附 `B站横版.mp4` 和横版首屏；竖版邮件附 `抖音视频号竖版.mp4` 和竖版首屏。若第二封发送失败，重试时只补发第二封，不重复横版。
-
-使用自定义音乐时，请确保拥有相应的使用和传播许可。
-
-不要把 `.env.local` 或平台密钥提交到版本库。
+`pipeline:run` 会执行到期的推荐流识别，并在素材库数量足够时直接生成合辑。它不会自动声明第三方素材已获授权。
 
 ## 数据与产物
 
-- 本地状态：`data/hotspot-studio.db`
-- 动物原始素材：`data/animal-media/<候选ID>/`（已忽略，不进入 Git）。
-- 动物横竖成片、首帧和来源清单：`public/generated/animal/<项目ID>/`。
-- 成片与视频首屏：`public/generated/<候选ID>/`
-- 邮件投递状态：数据库中的 `email_deliveries` 表。
-- 旧三平台上传包与浏览器登录会话仍保留在 `exports/` 和 `data/browser-profiles/`，但定时器不再使用。
+- 数据库：`data/hotspot-studio.db`（沿用旧文件名以兼容已有数据）
+- 推荐流证据帧：`public/generated/animal/discovery-previews/`
+- 下载素材：`data/animal-media/<候选ID>/`
+- 自动剪辑：`public/generated/animal/<项目ID>/`
 
-邮件直接读取 `public/generated/<候选ID>/` 下的横竖视频和对应首屏，不额外压缩或改变画质。
-
-## 标题与封面规则
-
-- 标题只从原帖标题生成：删除连续的回复/转录前缀、开头的 PTT 分类标签、网址、换行和多余空白，不从正文推断新结论。
-- 平台文字标题中，“中国/中國”替换为“大陆”，“台湾/台灣/臺灣”替换为“島內”，其余配置词替换为 `＊`。
-- B站、抖音标题固定为 `《湾湾阴间论坛热议：《原标题》》`，视频号固定为 `《论坛热议：《原标题》》`；清理后为空时，内层原标题回退为“看板名热门讨论”。
-- B站标题最多 70 字，抖音按当前创作者后台限制最多 30 字，视频号最多 16 字；过长时只截断内层原标题并添加省略号，开头固定文案和结尾 `》》` 始终保留。
-- 横版封面直接使用 1920×1080 横版视频第一屏，竖版封面直接使用 1080×1920 竖版视频第一屏；两者本来就是分别排版的画面，不裁切横版。
-- 邮件分别附上对应横竖视频首屏；不会裁切或复用错误方向的封面。
-
-## 常用命令
-
-```powershell
-npm.cmd run pipeline:seed   # 重置为演示候选
-npm.cmd run pipeline:scan   # 立即扫描一次
-npm.cmd run scheduler       # 每20分钟自动扫描、成片并发送邮箱
-npm.cmd run email:dry-run   # 检查QQ SMTP配置
-npm.cmd run email:once      # 处理一条已排队邮件
-npm.cmd run email:cycle     # 立即执行一轮完整流程
-npm.cmd test                # 运行策略测试
-npm.cmd run lint            # 代码检查
-npm.cmd run build           # 生产构建
-```
-
-## 设计原则
-
-1. 当前动态扫描 PTT 官方全部热门看板并展示、成片和投递邮箱；X 历史数据保留但不参与流程。
-2. PTT 页面截图保留作者和评论者用户名，隐藏 IP，并按本地词表处理正文中的高风险词。
-3. PTT 繁体内容不转简体。
-4. 定时任务只选择本轮最高分新帖，自动生成横竖成片后发送邮箱；手动候选也可以从工作台加入邮件队列。
-5. 保存来源 ID 和链接，支持原帖删除或投诉后的定位与下架。
-6. 邮件失败最多重试三次，并分别记录横版、竖版发送结果，避免部分成功后的重复附件。
-
-## 旧浏览器发布工具
-
-原有 B站、抖音和视频号浏览器发布模块、历史任务和登录资料未删除，仍可通过 `publisher:*` 命令手动使用；`scheduler` 已不再调用它们。使用自定义音乐或向平台发布前，仍需确认素材和音乐授权。
+旧 PTT/X、邮件投递、多平台发现和浏览器发布实现已经从代码库物理删除。

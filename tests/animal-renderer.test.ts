@@ -36,7 +36,7 @@ after(() => {
 
 function createDownloadedCandidate(externalId: string, sha: string) {
   const candidate = importAnimalCandidate({
-    sourceUrl: `https://www.youtube.com/watch?v=${externalId}`,
+    sourceUrl: `https://www.tiktok.com/@animal-home/video/${externalId}`,
     title: `可爱素材 ${externalId}`,
     creatorName: "小动物之家",
     creatorHandle: "@animal-home",
@@ -103,8 +103,8 @@ test("渲染项目会生成横竖视频、首帧和 UTF-8 来源清单", async (
     creatorHandle: "@animal-home",
     rightsBasis: "authorized",
     rightsNote: "作者书面授权用于二次剪辑",
-    sourcePlatform: "youtube",
-    sourceUrl: "https://www.youtube.com/watch?v=render-one",
+    sourcePlatform: "tiktok",
+    sourceUrl: "https://www.tiktok.com/@animal-home/video/render-one",
     title: "可爱素材 render-one",
   });
 });

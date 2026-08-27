@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 
 import { getDatabase } from "../database";
-import { normalizeAnimalCreatorPageUrl, parseAnimalSourceUrl } from "./source-url";
+import { parseAnimalSourceUrl } from "./source-url";
 import type {
   AnimalDashboardSnapshot,
   AnimalDiscoveryKind,
@@ -12,8 +12,6 @@ import type {
   AnimalDiscoverySourceStatus,
   AnimalEditProject,
   AnimalEditProjectStatus,
-  AnimalEmailDelivery,
-  AnimalEmailDeliveryStatus,
   AnimalEvidenceFrame,
   AnimalFeedSession,
   AnimalFeedSessionStatus,
@@ -82,7 +80,7 @@ export interface DiscoveredAnimalCandidateInput {
   discoveryScore?: number;
   popularity?: number;
   visualLabels?: string[];
-  discoveryMethod?: "youtube_api" | "browser" | "feed";
+  discoveryMethod?: "feed";
 }
 
 function requiredText(value: string, label: string) {
@@ -236,25 +234,6 @@ function mapVideoObservation(row: Record<string, unknown>): AnimalVideoObservati
   };
 }
 
-function mapEmailDelivery(row: Record<string, unknown>): AnimalEmailDelivery {
-  return {
-    id: String(row.id),
-    projectId: String(row.project_id),
-    recipient: String(row.recipient),
-    status: row.status as AnimalEmailDeliveryStatus,
-    attemptCount: Number(row.attempt_count),
-    lastError: row.last_error ? String(row.last_error) : undefined,
-    landscapeMessageId: row.landscape_message_id
-      ? String(row.landscape_message_id)
-      : undefined,
-    portraitMessageId: row.portrait_message_id ? String(row.portrait_message_id) : undefined,
-    claimedAt: row.claimed_at ? String(row.claimed_at) : undefined,
-    sentAt: row.sent_at ? String(row.sent_at) : undefined,
-    createdAt: String(row.created_at),
-    updatedAt: String(row.updated_at),
-  };
-}
-
 function normalizeAssetPath(value: string) {
   const root = process.cwd();
   const assetRoot = path.join(/* turbopackIgnore: true */ root, "data", "animal-media");
@@ -340,21 +319,15 @@ export function listAnimalCandidates(limit = 100) {
 }
 
 function validDiscoveryPlatform(value: string): value is AnimalMediaCandidate["sourcePlatform"] {
-  return ["youtube", "tiktok", "douyin", "xiaohongshu"].includes(value);
+  return value === "tiktok";
 }
 
 export function createAnimalDiscoverySource(input: CreateAnimalDiscoverySourceInput) {
   if (!validDiscoveryPlatform(input.platform)) throw new Error("发现平台无效");
-  if (input.kind !== "keyword" && input.kind !== "creator" && input.kind !== "recommendation") {
-    throw new Error("发现类型无效");
+  if (input.platform !== "tiktok" || input.kind !== "recommendation") {
+    throw new Error("当前只支持 TikTok 推荐流来源");
   }
-  if (input.kind === "recommendation" && input.platform !== "tiktok") {
-    throw new Error("推荐流发现目前只支持 TikTok");
-  }
-  const rawQueryOrUrl = requiredText(input.queryOrUrl, "关键词或创作者页面");
-  const queryOrUrl = input.kind === "creator" && input.platform !== "youtube"
-    ? normalizeAnimalCreatorPageUrl(input.platform, rawQueryOrUrl)
-    : rawQueryOrUrl;
+  const queryOrUrl = "for-you";
   if (!Number.isInteger(input.intervalMinutes) || input.intervalMinutes < 15 || input.intervalMinutes > 1440) {
     throw new Error("扫描间隔必须在 15 到 1440 分钟之间");
   }
@@ -549,7 +522,7 @@ export function importDiscoveredAnimalCandidates(sourceId: string, inputs: Disco
     `).run(id, parsed.platform, parsed.externalId, parsed.normalizedUrl,
       requiredText(input.title, "素材标题"), requiredText(input.creatorName, "原作者"),
       optionalText(input.creatorHandle) ?? null, sourceId, input.discoveryMethod ??
-      (source.platform === "youtube" ? "youtube_api" : "browser"), input.discoveryScore ?? null,
+      "feed", input.discoveryScore ?? null,
       input.popularity ?? null, input.visualLabels?.length ? JSON.stringify([...new Set(input.visualLabels)]) : null,
       optionalText(input.thumbnailUrl) ?? null, optionalText(input.publishedAt) ?? null,
       input.discoveredAt ?? now, now, now);
@@ -823,105 +796,6 @@ export function updateAnimalEditProject(
   return result.changes > 0;
 }
 
-export function listAnimalEmailDeliveries() {
-  const rows = getDatabase().prepare(`
-    SELECT * FROM animal_email_deliveries ORDER BY created_at DESC
-  `).all() as Record<string, unknown>[];
-  return rows.map(mapEmailDelivery);
-}
-
-export function queueAnimalEmailDelivery(projectId: string, recipient: string) {
-  const project = getAnimalEditProject(projectId);
-  if (!project) throw new Error("动物剪辑项目不存在");
-  const existing = getDatabase().prepare(
-    "SELECT id FROM animal_email_deliveries WHERE project_id = ?",
-  ).get(projectId);
-  if (existing) return false;
-  if (project.status !== "rendered") throw new Error("只有已渲染项目才能发送邮件");
-  const now = new Date().toISOString();
-  const result = getDatabase().prepare(`
-    INSERT OR IGNORE INTO animal_email_deliveries (
-      id, project_id, recipient, status, created_at, updated_at
-    ) VALUES (?, ?, ?, 'queued', ?, ?)
-  `).run(randomUUID(), projectId, requiredText(recipient, "收件邮箱"), now, now);
-  if (result.changes > 0) updateAnimalEditProject(projectId, { status: "email_queued" });
-  return result.changes > 0;
-}
-
-export function claimNextAnimalEmailDelivery(maxAttempts = 3) {
-  const db = getDatabase();
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const row = db.prepare(`
-      SELECT * FROM animal_email_deliveries
-      WHERE status IN ('queued', 'failed') AND attempt_count < ?
-      ORDER BY created_at, id LIMIT 1
-    `).get(maxAttempts) as Record<string, unknown> | undefined;
-    if (!row) {
-      db.exec("COMMIT");
-      return undefined;
-    }
-    const now = new Date().toISOString();
-    db.prepare(`
-      UPDATE animal_email_deliveries
-      SET status = 'sending', attempt_count = attempt_count + 1,
-        claimed_at = ?, updated_at = ?
-      WHERE id = ?
-    `).run(now, now, String(row.id));
-    db.prepare(`
-      UPDATE animal_edit_projects SET status = 'emailing', updated_at = ? WHERE id = ?
-    `).run(now, String(row.project_id));
-    const claimed = db.prepare(
-      "SELECT * FROM animal_email_deliveries WHERE id = ?",
-    ).get(String(row.id)) as Record<string, unknown>;
-    db.exec("COMMIT");
-    return mapEmailDelivery(claimed);
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
-}
-
-export function updateAnimalEmailDelivery(
-  id: string,
-  changes: Partial<Pick<
-    AnimalEmailDelivery,
-    | "status"
-    | "lastError"
-    | "landscapeMessageId"
-    | "portraitMessageId"
-    | "sentAt"
-  >>,
-) {
-  const source = {
-    status: changes.status,
-    last_error: changes.lastError,
-    landscape_message_id: changes.landscapeMessageId,
-    portrait_message_id: changes.portraitMessageId,
-    sent_at: changes.sentAt,
-  };
-  const assignments: string[] = [];
-  const values: Array<string | null> = [];
-  for (const [column, value] of Object.entries(source)) {
-    if (value === undefined) continue;
-    assignments.push(`${column} = ?`);
-    values.push(column === "last_error" && value === "" ? null : value);
-  }
-  if (assignments.length === 0) return false;
-  assignments.push("updated_at = ?");
-  values.push(new Date().toISOString());
-  const db = getDatabase();
-  const result = db.prepare(
-    `UPDATE animal_email_deliveries SET ${assignments.join(", ")} WHERE id = ?`,
-  ).run(...values, id);
-  const row = db.prepare(
-    "SELECT project_id, status FROM animal_email_deliveries WHERE id = ?",
-  ).get(id) as { project_id: string; status: AnimalEmailDeliveryStatus } | undefined;
-  if (row?.status === "sent") updateAnimalEditProject(row.project_id, { status: "emailed" });
-  if (row?.status === "failed") updateAnimalEditProject(row.project_id, { status: "rendered" });
-  return result.changes > 0;
-}
-
 export function createAnimalVisualRule(input: {
   name: string;
   requiredLabels: string[];
@@ -1046,7 +920,6 @@ export function getAnimalDashboardSnapshot(): AnimalDashboardSnapshot {
   return {
     candidates: listAnimalCandidates(),
     projects: listAnimalEditProjects(),
-    emailDeliveries: listAnimalEmailDeliveries(),
     discoverySources: listAnimalDiscoverySources(),
     discoveryRuns: listAnimalDiscoveryRuns(),
     feedSessions: listAnimalFeedSessions(),

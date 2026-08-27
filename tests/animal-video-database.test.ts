@@ -10,7 +10,6 @@ import {
   getAnimalCandidate,
   getAnimalDashboardSnapshot,
   importAnimalCandidate,
-  queueAnimalEmailDelivery,
   recordAnimalAsset,
   reviewAnimalCandidate,
 } from "../lib/animal-video/repository";
@@ -25,7 +24,7 @@ after(() => {
 
 function authorizedInput(id: string) {
   return {
-    sourceUrl: `https://www.youtube.com/watch?v=${id}`,
+    sourceUrl: `https://www.tiktok.com/@cat-home/video/${id}`,
     title: `动物素材 ${id}`,
     creatorName: "Cat Home",
     creatorHandle: "@cat-home",
@@ -134,17 +133,4 @@ test("剪辑项目校验素材状态、片段边界、总时长和片段数量",
     () => createAnimalEditProject({ title: "没有素材", items: [] }),
     /一到五段/,
   );
-});
-
-test("同一已渲染项目只能创建一个邮件任务", () => {
-  const project = getAnimalDashboardSnapshot().projects[0]!;
-  database.getDatabase().prepare(
-    "UPDATE animal_edit_projects SET status = 'rendered' WHERE id = ?",
-  ).run(project.id);
-
-  assert.equal(queueAnimalEmailDelivery(project.id, "853066732@qq.com"), true);
-  assert.equal(queueAnimalEmailDelivery(project.id, "853066732@qq.com"), false);
-  const snapshot = getAnimalDashboardSnapshot();
-  assert.equal(snapshot.emailDeliveries.length, 1);
-  assert.equal(snapshot.projects[0]?.status, "email_queued");
 });

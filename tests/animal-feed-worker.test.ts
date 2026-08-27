@@ -21,7 +21,7 @@ test("推荐流 worker 会保存命中视频的三帧观察记录", async () => 
       evidenceFrames: [
         { path: "/generated/animal/feed-evidence/a-0.jpg", seconds: 0.8 }, { path: "/generated/animal/feed-evidence/a-1.jpg", seconds: 1.7 }, { path: "/generated/animal/feed-evidence/a-2.jpg", seconds: 2.6 },
       ],
-    }] }), visionFilter: async (result) => result,
+    }] }), feedVisionFilter: async (result) => result,
   });
   assert.equal(listAnimalFeedSessions(source.id)[0]?.matchedCount, 1);
   assert.equal(listAnimalVideoObservations()[0]?.evidenceFrames.length, 3);
@@ -37,7 +37,7 @@ test("推荐流 worker 不再按动物文本规则过滤安全分类素材", asy
         { path: "/generated/animal/feed-evidence/b-0.jpg", seconds: 0.8 }, { path: "/generated/animal/feed-evidence/b-1.jpg", seconds: 1.7 }, { path: "/generated/animal/feed-evidence/b-2.jpg", seconds: 2.6 },
       ],
     }] }),
-    visionFilter: async (result) => ({ ...result, items: result.items.map((item) => ({
+    feedVisionFilter: async (result) => ({ ...result, items: result.items.map((item) => ({
       ...item, discoveryScore: 88, visualLabels: ["大类:人物", "小类:游泳"],
     })) }),
     now: () => new Date(Date.now() + 31_000),

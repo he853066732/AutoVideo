@@ -26,7 +26,7 @@ after(() => {
 
 function importCandidate(id: string, approve = true) {
   const candidate = importAnimalCandidate({
-    sourceUrl: `https://www.youtube.com/watch?v=${id}`,
+    sourceUrl: `https://www.tiktok.com/@cat-home/video/${id}`,
     title: `候选 ${id}`,
     creatorName: "Animal Creator",
     rightsBasis: "owned",

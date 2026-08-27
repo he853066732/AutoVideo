@@ -4,10 +4,10 @@ import path from "node:path";
 
 import { chromium } from "playwright-core";
 
-import { resolveBrowserExecutable } from "../../browser-publish/browser-session";
+import { resolveBrowserExecutable } from "../../browser-executable";
 import { parseAnimalSourceUrl } from "../source-url";
 import type { AnimalEvidenceFrame } from "../types";
-import { discoveryProfilePath } from "./browser";
+import { discoveryProfilePath } from "./session";
 
 export interface TikTokFeedObservation {
   sourceUrl: string;
@@ -158,7 +158,7 @@ async function currentTikTokVideoCandidates(page: import("playwright-core").Page
 }
 
 export async function readAuthorizedTikTokFeed(options: { maxVideos: number; minimumPopularity?: number }) {
-  const profileDir = discoveryProfilePath("tiktok");
+  const profileDir = discoveryProfilePath();
   mkdirSync(profileDir, { recursive: true });
   const context = await chromium.launchPersistentContext(profileDir, {
     executablePath: resolveBrowserExecutable(),

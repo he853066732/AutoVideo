@@ -6,7 +6,7 @@ import { buildDownloaderInvocation } from "../lib/animal-video/downloader";
 
 test("下载器使用参数数组限制为单视频和受控输出目录", () => {
   const invocation = buildDownloaderInvocation(
-    "https://www.youtube.com/watch?v=abc123&x=$(echo hacked)",
+    "https://www.tiktok.com/@cat/video/abc123?x=$(echo hacked)",
     "D:\\media\\candidate-1",
     {
       executablePath: "D:\\tools\\yt-dlp.exe",
@@ -26,7 +26,7 @@ test("下载器使用参数数组限制为单视频和受控输出目录", () =>
     "D:\\private\\cookies.txt",
     "--output",
     "D:\\media\\candidate-1\\source.%(ext)s",
-    "https://www.youtube.com/watch?v=abc123&x=$(echo hacked)",
+    "https://www.tiktok.com/@cat/video/abc123?x=$(echo hacked)",
   ]);
 });
 
@@ -48,4 +48,3 @@ test("命令不存在时返回可操作的配置错误", async () => {
     /找不到外部命令.*MEDIA_DOWNLOADER_PATH/,
   );
 });
-

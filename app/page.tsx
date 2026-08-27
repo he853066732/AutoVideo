@@ -1,10 +1,7 @@
-import { StudioDashboard } from "../components/studio-dashboard";
-import { getDashboardSnapshot } from "../lib/database";
-import { ensureDemoData } from "../lib/seed";
+import { TikTokPipelineStudio } from "../components/tiktok-pipeline-studio";
 
 export const dynamic = "force-dynamic";
 
 export default function Home() {
-  ensureDemoData();
-  return <StudioDashboard initialData={getDashboardSnapshot()} />;
+  return <TikTokPipelineStudio />;
 }

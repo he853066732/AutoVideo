@@ -1,4 +1,4 @@
-export type AnimalSourcePlatform = "youtube" | "tiktok" | "douyin" | "xiaohongshu";
+export type AnimalSourcePlatform = "tiktok";
 
 export type AnimalRightsBasis = "owned" | "authorized" | "licensed" | "unknown";
 
@@ -12,7 +12,7 @@ export type AnimalMediaCandidateStatus =
   | "rejected"
   | "failed";
 
-export type AnimalDiscoveryKind = "keyword" | "creator" | "recommendation";
+export type AnimalDiscoveryKind = "recommendation";
 
 export type AnimalDiscoverySourceStatus = "ready" | "running" | "paused" | "failed";
 
@@ -27,12 +27,7 @@ export type AnimalEditProjectStatus =
   | "draft"
   | "rendering"
   | "rendered"
-  | "email_queued"
-  | "emailing"
-  | "emailed"
   | "failed";
-
-export type AnimalEmailDeliveryStatus = "queued" | "sending" | "sent" | "failed";
 
 export type AnimalFeedSessionStatus = "running" | "succeeded" | "partial" | "paused" | "failed";
 export type AnimalVideoObservationStatus = "observed" | "matched" | "rejected" | "imported";
@@ -110,7 +105,7 @@ export interface AnimalMediaCandidate {
   updatedAt: string;
   asset?: AnimalMediaAsset;
   discoverySourceId?: string;
-  discoveryMethod?: "manual" | "youtube_api" | "browser" | "feed";
+  discoveryMethod?: "manual" | "feed";
   discoveryScore?: number;
   popularity?: number;
   visualLabels?: string[];
@@ -177,25 +172,9 @@ export interface AnimalEditProject {
   items: AnimalEditProjectItem[];
 }
 
-export interface AnimalEmailDelivery {
-  id: string;
-  projectId: string;
-  recipient: string;
-  status: AnimalEmailDeliveryStatus;
-  attemptCount: number;
-  lastError?: string;
-  landscapeMessageId?: string;
-  portraitMessageId?: string;
-  claimedAt?: string;
-  sentAt?: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
 export interface AnimalDashboardSnapshot {
   candidates: AnimalMediaCandidate[];
   projects: AnimalEditProject[];
-  emailDeliveries: AnimalEmailDelivery[];
   discoverySources: AnimalDiscoverySource[];
   discoveryRuns: AnimalDiscoveryRun[];
   feedSessions?: AnimalFeedSession[];

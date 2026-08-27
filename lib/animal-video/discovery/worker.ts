@@ -10,17 +10,36 @@ import {
   listAnimalDiscoverySources,
   startAnimalDiscoveryRun,
 } from "../repository";
-import { discoverAnimalVideos } from "./index";
-import { filterCuteCatDiscoveryResult } from "./cute-cat-filter";
-import { filterAnimalVideosByVision } from "../vision-filter";
 import { classifyAnimalFeedByConfiguredVision } from "../local-vision";
+import { readAuthorizedTikTokFeed } from "./tiktok-feed";
 import { DiscoveryActionRequiredError, type DiscoveryResult } from "./types";
 
 export interface AnimalDiscoveryWorkerDependencies {
   discover?: (source: AnimalDiscoverySource) => Promise<DiscoveryResult>;
-  visionFilter?: (result: DiscoveryResult) => Promise<DiscoveryResult>;
   feedVisionFilter?: (result: DiscoveryResult) => Promise<DiscoveryResult>;
   now?: () => Date;
+}
+
+async function discoverTikTokFeed(source: AnimalDiscoverySource): Promise<DiscoveryResult> {
+  if (source.platform !== "tiktok" || source.kind !== "recommendation") {
+    throw new Error("当前只支持 TikTok 推荐流来源");
+  }
+  const feed = await readAuthorizedTikTokFeed({
+    maxVideos: source.maxResults,
+    minimumPopularity: source.minimumPopularity,
+  });
+  return {
+    items: feed.items.map((item) => ({
+      sourceUrl: item.sourceUrl,
+      title: item.title,
+      creatorName: item.creatorName,
+      creatorHandle: item.creatorHandle,
+      thumbnailUrl: item.evidenceFrames[0]?.path,
+      discoveryMethod: "feed" as const,
+      popularity: item.popularity,
+      evidenceFrames: item.evidenceFrames,
+    })),
+  };
 }
 
 export interface CompletedAnimalDiscoveryRun extends AnimalDiscoveryRun {
@@ -51,17 +70,9 @@ export async function runAnimalDiscoverySource(
     ? createAnimalFeedSession(sourceId)
     : undefined;
   try {
-    const discovered = await (dependencies.discover ?? discoverAnimalVideos)(source);
-    const isRecommendationFeed = source.platform === "tiktok" && source.kind === "recommendation";
-    const metadataResult = isRecommendationFeed
-      ? discovered
-      : filterCuteCatDiscoveryResult(discovered, source.maxResults * 3);
-    const visionResult = isRecommendationFeed
-      ? await (dependencies.feedVisionFilter ?? dependencies.visionFilter ?? classifyAnimalFeedByConfiguredVision)(metadataResult)
-      : await (dependencies.visionFilter ?? filterAnimalVideosByVision)(metadataResult);
-    const result = isRecommendationFeed
-      ? { ...visionResult, items: visionResult.items.slice(0, source.maxResults) }
-      : filterCuteCatDiscoveryResult(visionResult, source.maxResults);
+    const discovered = await (dependencies.discover ?? discoverTikTokFeed)(source);
+    const visionResult = await (dependencies.feedVisionFilter ?? classifyAnimalFeedByConfiguredVision)(discovered);
+    const result = { ...visionResult, items: visionResult.items.slice(0, source.maxResults) };
     const imported = importDiscoveredAnimalCandidates(sourceId, result.items);
     if (feedSession) {
       const candidateIdByUrl = new Map(result.items.map((item, index) => [item.sourceUrl, imported.candidateIds[index]]));
