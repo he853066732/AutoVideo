@@ -1,7 +1,6 @@
-import { createAnimalAutoCompilation } from "../lib/animal-video/auto-compilation";
+import { runAnimalAutoCompilation } from "../lib/animal-video/auto-compilation";
 import { runAnimalDiscoverySource } from "../lib/animal-video/discovery/worker";
 import { listAnimalDiscoverySources } from "../lib/animal-video/repository";
-import { renderAnimalProject } from "../lib/animal-video/renderer";
 
 function numberArg(name: string, fallback: number) {
   const index = process.argv.indexOf(name);
@@ -38,11 +37,8 @@ if (run) {
 }
 
 const targetCount = numberArg("--clips", 3);
-const clipDurationSeconds = numberArg("--seconds", 8);
-const project = createAnimalAutoCompilation({ title: `TikTok 自动合辑 ${new Date().toISOString().slice(0, 10)}`, targetCount, clipDurationSeconds });
-if (!project) {
-  console.log(`素材库不足 ${targetCount} 条：视觉命中素材需先在工作台确认授权并下载入库。`);
-} else {
-  const rendered = await renderAnimalProject(project.id);
-  console.log(`自动剪辑完成：${rendered.landscapeVideoPath} / ${rendered.portraitVideoPath}`);
-}
+const rendered = await runAnimalAutoCompilation({
+  title: `TikTok 自动合辑 ${new Date().toISOString().slice(0, 10)}`,
+  targetCount,
+});
+console.log(`自动下载、剪辑完成：${rendered.landscapeVideoPath} / ${rendered.portraitVideoPath}`);

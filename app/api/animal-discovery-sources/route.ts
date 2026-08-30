@@ -5,6 +5,7 @@ import {
   createAnimalDiscoverySource,
   listAnimalDiscoveryRuns,
   listAnimalDiscoverySources,
+  updateAnimalDiscoverySource,
 } from "../../../lib/animal-video/repository";
 
 export const runtime = "nodejs";
@@ -29,6 +30,18 @@ export async function POST(request: Request) {
     }
     const source = createAnimalDiscoverySource(input);
     return NextResponse.json({ source }, { status: 201 });
+  } catch (error) {
+    const failure = animalApiError(error);
+    return NextResponse.json({ error: failure.message }, { status: failure.status });
+  }
+}
+
+export async function PATCH(request: Request) {
+  try {
+    const payload = await request.json();
+    const input = parseAnimalDiscoverySourcePayload(payload);
+    if (typeof payload.id !== "string" || !payload.id.trim()) throw new Error("来源 ID 无效");
+    return NextResponse.json({ source: updateAnimalDiscoverySource(payload.id, input) });
   } catch (error) {
     const failure = animalApiError(error);
     return NextResponse.json({ error: failure.message }, { status: failure.status });

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">自动上传助手</string>
+    <string name="accessibility_description">按明确的发布任务操作已登录的平台应用，并在最终发布前等待人工确认。</string>
+</resources>

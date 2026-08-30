@@ -37,7 +37,6 @@ export async function downloadAnimalCandidate(
 ) {
   const candidate = getAnimalCandidate(candidateId);
   if (!candidate) throw new Error("动物素材候选不存在");
-  if (candidate.rightsBasis === "unknown") throw new Error("未确认权利依据的素材不能下载");
   if (!["approved", "failed"].includes(candidate.status) || candidate.asset) {
     throw new Error("动物素材必须审核通过后才能下载");
   }
@@ -53,7 +52,7 @@ export async function downloadAnimalCandidate(
       const thumbnailUrl = await (dependencies.thumbnail ?? createAnimalThumbnail)(candidateId, filePath);
       updateAnimalCandidate(candidateId, { thumbnailUrl });
     } catch {
-      // 首帧截图失败不影响已获授权素材入库；平台封面仍可继续使用。
+      // 首帧截图失败不影响素材入库；平台封面仍可继续使用。
     }
     return getAnimalCandidate(candidateId)!;
   } catch (error) {

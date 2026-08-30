@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { parseAutoLikeCategories } from "./auto-like";
+import { buildCompilationType } from "./compilation-type";
 import path from "node:path";
 
 import { getDatabase } from "../database";
@@ -38,6 +40,11 @@ export interface ImportAnimalCandidateInput {
   creatorHandle?: string;
   rightsBasis: AnimalRightsBasis;
   rightsNote: string;
+  majorCategory?: string;
+  minorCategory?: string;
+  contentTags?: string[];
+  sceneTags?: string[];
+  formatTags?: string[];
 }
 
 export interface RecordAnimalAssetInput {
@@ -66,12 +73,15 @@ export interface CreateAnimalDiscoverySourceInput {
   intervalMinutes: number;
   maxResults: number;
   minimumPopularity?: number;
+  autoLikeCategories?: string[];
   priority?: number;
 }
 
 export interface DiscoveredAnimalCandidateInput {
   sourceUrl: string;
   title: string;
+  chineseTitle?: string;
+  chineseDescription?: string;
   creatorName: string;
   creatorHandle?: string;
   thumbnailUrl?: string;
@@ -80,6 +90,12 @@ export interface DiscoveredAnimalCandidateInput {
   discoveryScore?: number;
   popularity?: number;
   visualLabels?: string[];
+  majorCategory?: string;
+  minorCategory?: string;
+  contentTags?: string[];
+  sceneTags?: string[];
+  formatTags?: string[];
+  compilationType?: string;
   discoveryMethod?: "feed";
 }
 
@@ -92,6 +108,10 @@ function requiredText(value: string, label: string) {
 function optionalText(value?: string) {
   const trimmed = value?.trim();
   return trimmed || undefined;
+}
+
+function uniqueStrings(values?: string[]) {
+  return values?.length ? [...new Set(values.map((value) => value.trim()).filter(Boolean))] : undefined;
 }
 
 function mapAsset(row: Record<string, unknown>): AnimalMediaAsset {
@@ -124,6 +144,8 @@ function mapCandidate(row: Record<string, unknown>): AnimalMediaCandidate {
     externalId: String(row.external_id),
     sourceUrl: String(row.source_url),
     title: String(row.title),
+    chineseTitle: row.chinese_title ? String(row.chinese_title) : undefined,
+    chineseDescription: row.chinese_description ? String(row.chinese_description) : undefined,
     creatorName: String(row.creator_name),
     creatorHandle: row.creator_handle ? String(row.creator_handle) : undefined,
     rightsBasis: row.rights_basis as AnimalRightsBasis,
@@ -144,6 +166,12 @@ function mapCandidate(row: Record<string, unknown>): AnimalMediaCandidate {
     visualLabels: row.visual_labels_json
       ? JSON.parse(String(row.visual_labels_json)) as string[]
       : undefined,
+    majorCategory: row.major_category ? String(row.major_category) : undefined,
+    minorCategory: row.minor_category ? String(row.minor_category) : undefined,
+    contentTags: row.content_tags_json ? JSON.parse(String(row.content_tags_json)) as string[] : undefined,
+    sceneTags: row.scene_tags_json ? JSON.parse(String(row.scene_tags_json)) as string[] : undefined,
+    formatTags: row.format_tags_json ? JSON.parse(String(row.format_tags_json)) as string[] : undefined,
+    compilationType: row.compilation_type ? String(row.compilation_type) : undefined,
     thumbnailUrl: row.thumbnail_url ? String(row.thumbnail_url) : undefined,
     publishedAt: row.published_at ? String(row.published_at) : undefined,
     lastDiscoveredAt: row.last_discovered_at ? String(row.last_discovered_at) : undefined,
@@ -163,6 +191,7 @@ function mapDiscoverySource(row: Record<string, unknown>): AnimalDiscoverySource
     intervalMinutes: Number(row.interval_minutes),
     maxResults: Number(row.max_results),
     minimumPopularity: Number(row.minimum_popularity ?? 0),
+    autoLikeCategories: JSON.parse(String(row.auto_like_categories_json ?? "[]")) as string[],
     priority: Number(row.priority),
     status: row.status as AnimalDiscoverySourceStatus,
     lastCursor: row.last_cursor ? String(row.last_cursor) : undefined,
@@ -278,8 +307,10 @@ export function importAnimalCandidate(input: ImportAnimalCandidateInput) {
   db.prepare(`
     INSERT INTO animal_media_candidates (
       id, source_platform, external_id, source_url, title, creator_name,
-      creator_handle, rights_basis, rights_note, status, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'review_pending', ?, ?)
+      creator_handle, rights_basis, rights_note, status,
+      major_category, minor_category, content_tags_json, scene_tags_json, format_tags_json, compilation_type,
+      created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'review_pending', ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
     parsed.platform,
@@ -290,6 +321,12 @@ export function importAnimalCandidate(input: ImportAnimalCandidateInput) {
     optionalText(input.creatorHandle) ?? null,
     input.rightsBasis,
     input.rightsNote.trim(),
+    optionalText(input.majorCategory) ?? null,
+    optionalText(input.minorCategory) ?? null,
+    uniqueStrings(input.contentTags) ? JSON.stringify(uniqueStrings(input.contentTags)) : null,
+    uniqueStrings(input.sceneTags) ? JSON.stringify(uniqueStrings(input.sceneTags)) : null,
+    uniqueStrings(input.formatTags) ? JSON.stringify(uniqueStrings(input.formatTags)) : null,
+    input.majorCategory && input.minorCategory ? buildCompilationType(input.majorCategory, input.minorCategory) ?? null : null,
     now,
     now,
   );
@@ -318,6 +355,17 @@ export function listAnimalCandidates(limit = 100) {
   return rows.map(mapCandidate);
 }
 
+export function listAnimalCandidatesForCompilation(limit = 1000) {
+  const rows = getDatabase().prepare(`
+    SELECT candidate.* FROM animal_media_candidates AS candidate
+    LEFT JOIN animal_edit_project_items AS project_item ON project_item.candidate_id = candidate.id
+    WHERE project_item.candidate_id IS NULL
+    ORDER BY candidate.discovery_score DESC, candidate.popularity DESC, candidate.created_at DESC
+    LIMIT ?
+  `).all(limit) as Record<string, unknown>[];
+  return rows.map(mapCandidate);
+}
+
 function validDiscoveryPlatform(value: string): value is AnimalMediaCandidate["sourcePlatform"] {
   return value === "tiktok";
 }
@@ -341,12 +389,23 @@ export function createAnimalDiscoverySource(input: CreateAnimalDiscoverySourceIn
   const id = randomUUID();
   getDatabase().prepare(`
     INSERT INTO animal_discovery_sources (
-      id, platform, kind, query_or_url, interval_minutes, max_results, minimum_popularity, priority,
+      id, platform, kind, query_or_url, interval_minutes, max_results, minimum_popularity, priority, auto_like_categories_json,
       status, next_run_at, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?)
   `).run(id, input.platform, input.kind, queryOrUrl, input.intervalMinutes, input.maxResults,
     input.minimumPopularity ?? 0,
-    Number.isFinite(input.priority) ? Math.trunc(input.priority!) : 0, now, now, now);
+    Number.isFinite(input.priority) ? Math.trunc(input.priority!) : 0, JSON.stringify(parseAutoLikeCategories(input.autoLikeCategories)), now, now, now);
+  return getAnimalDiscoverySource(id)!;
+}
+
+export function updateAnimalDiscoverySource(id: string, input: CreateAnimalDiscoverySourceInput) {
+  const categories = parseAutoLikeCategories(input.autoLikeCategories);
+  if (!getAnimalDiscoverySource(id)) throw new Error("自动发现来源不存在");
+  const result = getDatabase().prepare(`UPDATE animal_discovery_sources
+    SET max_results = ?, minimum_popularity = ?, interval_minutes = ?, auto_like_categories_json = ?, updated_at = ?
+    WHERE id = ? AND status != 'running'`).run(input.maxResults, input.minimumPopularity ?? 0,
+    input.intervalMinutes, JSON.stringify(categories), new Date().toISOString(), id);
+  if (!result.changes) throw new Error("运行中不能修改配置");
   return getAnimalDiscoverySource(id)!;
 }
 
@@ -490,6 +549,14 @@ export function importDiscoveredAnimalCandidates(sourceId: string, inputs: Disco
           discovery_score = COALESCE(?, discovery_score),
           popularity = COALESCE(?, popularity),
           visual_labels_json = COALESCE(?, visual_labels_json),
+          major_category = COALESCE(?, major_category),
+          minor_category = COALESCE(?, minor_category),
+          content_tags_json = COALESCE(?, content_tags_json),
+          scene_tags_json = COALESCE(?, scene_tags_json),
+          format_tags_json = COALESCE(?, format_tags_json),
+          compilation_type = COALESCE(?, compilation_type),
+          chinese_title = COALESCE(?, chinese_title),
+          chinese_description = COALESCE(?, chinese_description),
           title = CASE WHEN status = 'discovered_pending' THEN ? ELSE title END,
           creator_name = CASE WHEN status = 'discovered_pending' THEN ? ELSE creator_name END,
           creator_handle = CASE WHEN status = 'discovered_pending' THEN ? ELSE creator_handle END,
@@ -501,6 +568,14 @@ export function importDiscoveredAnimalCandidates(sourceId: string, inputs: Disco
         input.discoveryScore ?? null,
         input.popularity ?? null,
         input.visualLabels?.length ? JSON.stringify([...new Set(input.visualLabels)]) : null,
+        optionalText(input.majorCategory) ?? null,
+        optionalText(input.minorCategory) ?? null,
+        uniqueStrings(input.contentTags) ? JSON.stringify(uniqueStrings(input.contentTags)) : null,
+        uniqueStrings(input.sceneTags) ? JSON.stringify(uniqueStrings(input.sceneTags)) : null,
+        uniqueStrings(input.formatTags) ? JSON.stringify(uniqueStrings(input.formatTags)) : null,
+        input.compilationType ?? (input.majorCategory && input.minorCategory ? buildCompilationType(input.majorCategory, input.minorCategory) : undefined) ?? null,
+        optionalText(input.chineseTitle) ?? null,
+        optionalText(input.chineseDescription) ?? null,
         requiredText(input.title, "素材标题"),
         requiredText(input.creatorName, "原作者"),
         optionalText(input.creatorHandle) ?? null,
@@ -516,14 +591,23 @@ export function importDiscoveredAnimalCandidates(sourceId: string, inputs: Disco
       INSERT INTO animal_media_candidates (
         id, source_platform, external_id, source_url, title, creator_name, creator_handle,
         rights_basis, rights_note, status, discovery_source_id, discovery_method,
-        discovery_score, popularity, visual_labels_json, thumbnail_url, published_at, last_discovered_at, discovery_count,
+        discovery_score, popularity, visual_labels_json,
+        major_category, minor_category, content_tags_json, scene_tags_json, format_tags_json, compilation_type,
+        chinese_title, chinese_description,
+        thumbnail_url, published_at, last_discovered_at, discovery_count,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'unknown', '', 'discovered_pending', ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'unknown', '', 'discovered_pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
     `).run(id, parsed.platform, parsed.externalId, parsed.normalizedUrl,
       requiredText(input.title, "素材标题"), requiredText(input.creatorName, "原作者"),
       optionalText(input.creatorHandle) ?? null, sourceId, input.discoveryMethod ??
       "feed", input.discoveryScore ?? null,
       input.popularity ?? null, input.visualLabels?.length ? JSON.stringify([...new Set(input.visualLabels)]) : null,
+      optionalText(input.majorCategory) ?? null, optionalText(input.minorCategory) ?? null,
+      uniqueStrings(input.contentTags) ? JSON.stringify(uniqueStrings(input.contentTags)) : null,
+      uniqueStrings(input.sceneTags) ? JSON.stringify(uniqueStrings(input.sceneTags)) : null,
+      uniqueStrings(input.formatTags) ? JSON.stringify(uniqueStrings(input.formatTags)) : null,
+      input.compilationType ?? (input.majorCategory && input.minorCategory ? buildCompilationType(input.majorCategory, input.minorCategory) : undefined) ?? null,
+      optionalText(input.chineseTitle) ?? null, optionalText(input.chineseDescription) ?? null,
       optionalText(input.thumbnailUrl) ?? null, optionalText(input.publishedAt) ?? null,
       input.discoveredAt ?? now, now, now);
     inserted += 1;
@@ -535,9 +619,6 @@ export function importDiscoveredAnimalCandidates(sourceId: string, inputs: Disco
 export function reviewAnimalCandidate(id: string, action: "approve" | "reject") {
   const candidate = getAnimalCandidate(id);
   if (!candidate) throw new Error("动物素材候选不存在");
-  if (action === "approve" && candidate.rightsBasis === "unknown") {
-    throw new Error("必须确认素材权利依据后才能审核通过");
-  }
   if (candidate.status === "downloaded") throw new Error("已下载素材不能重新审核");
   if (!["review_pending", "discovered_pending", "approved", "rejected", "failed"].includes(candidate.status)) {
     throw new Error("当前状态不能审核素材");
@@ -597,7 +678,6 @@ export function updateAnimalCandidateRights(
 export function recordAnimalAsset(candidateId: string, input: RecordAnimalAssetInput) {
   const candidate = getAnimalCandidate(candidateId);
   if (!candidate) throw new Error("动物素材候选不存在");
-  if (candidate.rightsBasis === "unknown") throw new Error("未确认权利依据的素材不能入库");
   if (!["approved", "downloading", "failed"].includes(candidate.status)) {
     throw new Error("当前状态不能记录下载素材");
   }
@@ -690,11 +770,10 @@ export function createAnimalEditProject(input: CreateAnimalEditProjectInput) {
   if (input.items.length < 1 || input.items.length > 5) {
     throw new Error("剪辑项目必须包含一到五段素材");
   }
-  let totalDuration = 0;
   const items = input.items.map((item, sortOrder) => {
     const candidate = getAnimalCandidate(item.candidateId);
     if (!candidate?.asset || candidate.status !== "downloaded") {
-      throw new Error("剪辑项目只能使用已下载且授权明确的素材");
+      throw new Error("剪辑项目只能使用已下载的素材");
     }
     if (!Number.isFinite(item.inSeconds) || !Number.isFinite(item.outSeconds)) {
       throw new Error("片段入点和出点必须是有效数字");
@@ -704,10 +783,12 @@ export function createAnimalEditProject(input: CreateAnimalEditProjectInput) {
     if (item.outSeconds > candidate.asset.durationSeconds + 0.001) {
       throw new Error("片段出点不能超过素材时长");
     }
-    totalDuration += duration;
-    return { ...item, sortOrder };
+    return { ...item, sortOrder, compilationType: candidate.compilationType };
   });
-  if (totalDuration > 60) throw new Error("剪辑项目总时长不能超过 60 秒");
+  const compilationTypes = new Set(items.map((item) => item.compilationType).filter(Boolean));
+  if (compilationTypes.size !== 1 || items.some((item) => !item.compilationType)) {
+    throw new Error("剪辑项目只能包含结构化分类完整且同一类型的素材");
+  }
 
   const db = getDatabase();
   const id = randomUUID();

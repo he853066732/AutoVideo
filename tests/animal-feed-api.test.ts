@@ -7,7 +7,7 @@ test("TikTok 推荐流来源接受固定推荐流标识并拒绝其他平台", (
   assert.deepEqual(parseAnimalDiscoverySourcePayload({
     platform: "tiktok", kind: "recommendation", queryOrUrl: "for-you", intervalMinutes: 60, maxResults: 20,
   }), {
-    platform: "tiktok", kind: "recommendation", queryOrUrl: "for-you", intervalMinutes: 60, maxResults: 20, minimumPopularity: 0,
+    platform: "tiktok", kind: "recommendation", queryOrUrl: "for-you", intervalMinutes: 60, maxResults: 20, minimumPopularity: 0, autoLikeCategories: [],
   });
   assert.throws(() => parseAnimalDiscoverySourcePayload({
     platform: "youtube", kind: "recommendation", queryOrUrl: "for-you", intervalMinutes: 60, maxResults: 20,

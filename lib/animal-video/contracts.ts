@@ -1,4 +1,5 @@
 import type { AnimalRightsBasis } from "./types";
+import { parseAutoLikeCategories } from "./auto-like";
 
 const RIGHTS = new Set<AnimalRightsBasis>(["owned", "authorized", "licensed"]);
 
@@ -50,7 +51,7 @@ export function parseAnimalDiscoverySourcePayload(value: unknown) {
   if (typeof minimumPopularity !== "number" || !Number.isInteger(minimumPopularity) || minimumPopularity < 0 || minimumPopularity > 1_000_000_000) {
     throw new Error("最低热度必须是 0 到 1000000000 的整数");
   }
-  return { platform: "tiktok" as const, kind: "recommendation" as const, queryOrUrl: "for-you", intervalMinutes, maxResults, minimumPopularity };
+  return { platform: "tiktok" as const, kind: "recommendation" as const, queryOrUrl: "for-you", intervalMinutes, maxResults, minimumPopularity, autoLikeCategories: parseAutoLikeCategories(payload.autoLikeCategories) };
 }
 
 export function animalApiError(error: unknown, fallbackStatus = 400) {

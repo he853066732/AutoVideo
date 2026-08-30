@@ -1,12 +1,18 @@
-/* eslint-disable @next/next/no-img-element -- evidence frames may be local files or signed TikTok URLs */
 "use client";
 
 import { useEffect, useMemo, useState, useTransition } from "react";
 
-import type { AnimalDashboardSnapshot, AnimalMediaCandidate } from "../lib/animal-video/types";
+import type { AnimalDashboardSnapshot } from "../lib/animal-video/types";
+import { BrowseLogPanel } from "./browse-log-panel";
 
 const EMPTY: AnimalDashboardSnapshot = {
   candidates: [], projects: [], discoverySources: [], discoveryRuns: [],
+};
+
+type AutomaticPipelineState = {
+  status: "idle" | "running" | "stopping" | "stopped" | "failed";
+  viewedCount: number; downloadedCount: number; publishingTaskCount: number;
+  currentStep?: string; lastError?: string;
 };
 
 async function jsonRequest<T>(url: string, init?: RequestInit): Promise<T> {
@@ -19,24 +25,14 @@ async function jsonRequest<T>(url: string, init?: RequestInit): Promise<T> {
   return payload;
 }
 
-function stage(candidate: AnimalMediaCandidate) {
-  if (candidate.status === "downloaded") return "已入素材库";
-  if (candidate.status === "approved") return "待下载";
-  if (candidate.status === "downloading") return "下载中";
-  if (candidate.status === "rejected") return "已排除";
-  if (candidate.status === "failed" || candidate.status === "download_action_required") return "需处理";
-  return "视觉命中";
-}
-
 export function TikTokPipelineStudio() {
   const [data, setData] = useState(EMPTY);
   const [message, setMessage] = useState("正在读取本地素材库…");
   const [minimumPopularity, setMinimumPopularity] = useState(0);
   const [maxResults, setMaxResults] = useState(10);
-  const [targetCount, setTargetCount] = useState(3);
-  const [clipSeconds, setClipSeconds] = useState(8);
-  const [rightsNotes, setRightsNotes] = useState<Record<string, string>>({});
+  const [autoLikeCategories, setAutoLikeCategories] = useState("");
   const [pending, startTransition] = useTransition();
+  const [pipeline, setPipeline] = useState<AutomaticPipelineState>({ status: "idle", viewedCount: 0, downloadedCount: 0, publishingTaskCount: 0 });
 
   const refresh = async () => {
     const snapshot = await jsonRequest<AnimalDashboardSnapshot>("/api/animal-videos");
@@ -49,11 +45,35 @@ export function TikTokPipelineStudio() {
     jsonRequest<AnimalDashboardSnapshot>("/api/animal-videos").then((snapshot) => {
       if (!active) return;
       setData(snapshot);
+      const saved = snapshot.discoverySources.find((item) => item.platform === "tiktok" && item.kind === "recommendation");
+      if (saved) {
+        setMinimumPopularity(saved.minimumPopularity);
+        setMaxResults(saved.maxResults);
+        setAutoLikeCategories(saved.autoLikeCategories.join("，"));
+      }
       setMessage("流水线就绪");
     }).catch((error) => {
       if (active) setMessage(String(error));
     });
     return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const poll = async () => {
+      try {
+        const result = await jsonRequest<{ pipeline: AutomaticPipelineState }>("/api/animal-automatic-pipeline");
+        if (!active) return;
+        setPipeline(result.pipeline);
+        if (result.pipeline.status === "running" || result.pipeline.status === "stopping") {
+          setMessage(result.pipeline.currentStep ?? "自动流程运行中");
+          await refresh();
+        } else if (result.pipeline.status === "failed") setMessage(result.pipeline.lastError ?? "自动流程失败");
+      } catch { /* 首屏请求会显示具体错误，轮询失败不覆盖它。 */ }
+    };
+    void poll();
+    const timer = window.setInterval(poll, 2000);
+    return () => { active = false; window.clearInterval(timer); };
   }, []);
 
   const source = useMemo(() => data.discoverySources.find((item) => (
@@ -65,52 +85,49 @@ export function TikTokPipelineStudio() {
   const execute = (label: string, action: () => Promise<unknown>) => startTransition(async () => {
     setMessage(`${label}…`);
     try { await action(); await refresh(); setMessage(`${label}完成`); }
-    catch (error) { setMessage(error instanceof Error ? error.message : String(error)); }
+    catch (error) { await refresh().catch(() => undefined); setMessage(error instanceof Error ? error.message : String(error)); }
   });
 
   const ensureSource = async () => {
-    if (source) return source;
     const result = await jsonRequest<{ source: { id: string } }>("/api/animal-discovery-sources", {
-      method: "POST",
-      body: JSON.stringify({ platform: "tiktok", kind: "recommendation", queryOrUrl: "for-you", intervalMinutes: 60, maxResults, minimumPopularity }),
+      method: source ? "PATCH" : "POST",
+      body: JSON.stringify({ id: source?.id, platform: "tiktok", kind: "recommendation", queryOrUrl: "for-you", intervalMinutes: source?.intervalMinutes ?? 60, maxResults, minimumPopularity,
+        autoLikeCategories: autoLikeCategories.split(/[,，、\n]/).map((item) => item.trim()).filter(Boolean) }),
     });
     return result.source;
   };
 
-  const scan = () => execute("浏览、识别并分类入库", async () => {
+  const startPipeline = () => execute("启动自动流程", async () => {
     const activeSource = await ensureSource();
-    await jsonRequest(`/api/animal-discovery-sources/${activeSource.id}/run`, { method: "POST" });
+    const result = await jsonRequest<{ pipeline: AutomaticPipelineState }>("/api/animal-automatic-pipeline", { method: "POST", body: JSON.stringify({ sourceId: activeSource.id }) });
+    setPipeline(result.pipeline);
   });
 
-  const confirmAndDownload = (candidate: AnimalMediaCandidate) => execute("确认授权并下载入库", async () => {
-    const rightsNote = rightsNotes[candidate.id]?.trim();
-    if (!rightsNote) throw new Error("请先填写该素材的授权或许可说明");
-    await jsonRequest(`/api/animal-videos/${candidate.id}/rights`, { method: "POST", body: JSON.stringify({ rightsBasis: "authorized", rightsNote }) });
-    await jsonRequest(`/api/animal-videos/${candidate.id}/review`, { method: "POST", body: JSON.stringify({ action: "approve" }) });
-    await jsonRequest(`/api/animal-videos/${candidate.id}/download`, { method: "POST" });
-  });
-
-  const compile = () => execute("自动剪辑", async () => {
-    await jsonRequest("/api/animal-compilations", {
-      method: "POST",
-      body: JSON.stringify({ targetCount, clipDurationSeconds: clipSeconds }),
-    });
+  const stopPipeline = () => execute("停止自动流程", async () => {
+    const result = await jsonRequest<{ pipeline: AutomaticPipelineState }>("/api/animal-automatic-pipeline", { method: "DELETE" });
+    setPipeline(result.pipeline);
   });
 
   return <main className="pipeline-shell">
     <header className="pipeline-hero">
-      <div><span className="eyebrow">TIKTOK VISION PIPELINE</span><h1>浏览、识别、入库、成片。</h1><p>项目现在只暴露这一条生产链路。图像模型按三帧证据识别并分类，命中素材进入候选库；确认使用权后下载，素材库达到数量即可自动剪辑横竖双版。</p></div>
-      <div className="pipeline-status"><i className={pending ? "working" : ""} />{message}</div>
+      <div><span className="eyebrow">TIKTOK VISION PIPELINE</span><h1>真实猫视频，单条自动发布。</h1><p>持续处理推荐流，只保留“动物萌宠 / 猫 / 真人实拍”的视频，自动排除动画、游戏、影视片段和图文；每条下载成功后直接进入发布队列。</p></div>
+      <div className="pipeline-status"><i className={pipeline.status === "running" || pending ? "working" : ""} />{message}</div>
     </header>
 
     <section className="pipeline-steps">
-      <article><b>01</b><h2>TikTok 自动浏览</h2><p>复用本机登录会话读取推荐流，不绕过登录与安全验证。</p><div className="field-row"><label>最低点赞<input type="number" min="0" value={minimumPopularity} onChange={(event) => setMinimumPopularity(Number(event.target.value))} /></label><label>本轮数量<input type="number" min="1" max="20" value={maxResults} onChange={(event) => setMaxResults(Number(event.target.value))} /></label></div><div className="button-row"><button className="ghost-button" disabled={pending} onClick={() => execute("打开 TikTok 登录浏览器", () => jsonRequest("/api/animal-discovery-login", { method: "POST", body: JSON.stringify({ platform: "tiktok" }) }))}>打开登录浏览器</button><button className="primary-button" disabled={pending} onClick={scan}>运行识别</button></div></article>
-      <article><b>02</b><h2>视觉分类入库</h2><p>已识别 {tiktokCandidates.length} 条，已下载入库 {downloaded.length} 条。</p><div className="label-cloud">{[...new Set(tiktokCandidates.flatMap((item) => item.visualLabels ?? []))].slice(0, 12).map((label) => <span key={label}>{label}</span>)}</div></article>
-      <article><b>03</b><h2>库内自动剪辑</h2><p>从已下载素材中自动选择片段，总时长不超过 60 秒。</p><div className="field-row"><label>素材条数<input type="number" min="1" max="5" value={targetCount} onChange={(event) => setTargetCount(Number(event.target.value))} /></label><label>每段秒数<input type="number" min="1" max="60" value={clipSeconds} onChange={(event) => setClipSeconds(Number(event.target.value))} /></label></div><button className="primary-button wide" disabled={pending} onClick={compile}>生成横竖双版</button></article>
+      <article><b>01</b><h2>自动浏览</h2><p>持续复用本机 TikTok 会话浏览推荐流，没有轮次和数量上限。</p><div className="field-row"><label>最低点赞<input disabled={pipeline.status === "running"} type="number" min="0" value={minimumPopularity} onChange={(event) => setMinimumPopularity(Number(event.target.value))} /></label></div><div className="button-row">{pipeline.status === "running" || pipeline.status === "stopping" ? <button className="primary-button" disabled={pending || pipeline.status === "stopping"} onClick={stopPipeline}>停止自动流程</button> : <button className="primary-button" disabled={pending} onClick={startPipeline}>自动浏览 · 过滤真实猫 · 单条发布</button>}</div></article>
+      <article><b>02</b><h2>实时识别下载</h2><p>本次运行已识别 {pipeline.viewedCount} 条，已自动下载 {pipeline.downloadedCount} 条。素材库累计 {downloaded.length} 条。</p><div className="label-cloud">{[...new Set(tiktokCandidates.flatMap((item) => item.visualLabels ?? []))].slice(0, 12).map((label) => <span key={label}>{label}</span>)}</div></article>
+      <article><b>03</b><h2>多平台单条发布</h2><p>不再制作合辑；每条真实猫视频下载完成后即创建 B站、抖音、小红书和微信视频号发布任务。本次已入队 {pipeline.publishingTaskCount} 条。</p><span className="status">{pipeline.status === "running" ? "持续运行中" : "等待启动"}</span></article>
     </section>
 
-    <section className="pipeline-library"><div className="panel-heading"><div><span className="eyebrow">CLASSIFIED LIBRARY</span><h2>分类素材库</h2></div><span>{tiktokCandidates.length} 条记录</span></div><div className="pipeline-grid">{tiktokCandidates.map((candidate) => <article className="pipeline-card" key={candidate.id}>{candidate.thumbnailUrl ? <><img src={candidate.thumbnailUrl} alt="" /></> : <div className="thumbnail-empty">3 帧证据</div>}<div><span className="status">{stage(candidate)}</span><h3>{candidate.title}</h3><p>{candidate.creatorHandle ?? candidate.creatorName} · 视觉分 {candidate.discoveryScore ?? 0}</p><div className="label-cloud">{candidate.visualLabels?.map((label) => <span key={label}>{label}</span>)}</div><a href={candidate.sourceUrl} target="_blank" rel="noreferrer">查看 TikTok 原视频</a>{["discovered_pending", "review_pending", "rejected", "failed"].includes(candidate.status) && <div className="rights-box"><input placeholder="授权或许可说明" value={rightsNotes[candidate.id] ?? ""} onChange={(event) => setRightsNotes((current) => ({ ...current, [candidate.id]: event.target.value }))} /><button disabled={pending} onClick={() => confirmAndDownload(candidate)}>确认并下载</button></div>}</div></article>)}</div></section>
+    <section className="pipeline-library pipeline-settings">
+      <h2>按分类自动点赞</h2>
+      <p>命中任意一个分类或标签就点赞，留空关闭。仅处理通过最低点赞筛选和视觉风险过滤的视频；已赞视频不会重复点击。</p>
+      <div className="field-row"><label>分类（用逗号分隔）<input disabled={pending} value={autoLikeCategories} placeholder="例如：动物，猫，自然，动画" onChange={(event) => setAutoLikeCategories(event.target.value)} /></label></div>
+      <p>可填写：动物、人物、自然、食物、交通工具、室内、动画，或识别结果中的小类和标签。按完整名称匹配，不做模糊匹配。</p>
+      <button className="ghost-button" disabled={pending} onClick={() => execute("保存配置", ensureSource)}>保存配置</button>
+    </section>
 
-    <section className="pipeline-library"><div className="panel-heading"><div><span className="eyebrow">OUTPUTS</span><h2>自动剪辑产物</h2></div></div><div className="output-grid">{data.projects.map((project) => <article key={project.id}><span className="status">{project.status}</span><h3>{project.title}</h3><p>{project.items.length} 个片段</p><div className="button-row">{project.landscapeVideoPath && <a href={project.landscapeVideoPath}>横版成片</a>}{project.portraitVideoPath && <a href={project.portraitVideoPath}>竖版成片</a>}</div>{project.lastError && <small>{project.lastError}</small>}</article>)}</div></section>
+    <BrowseLogPanel />
   </main>;
 }

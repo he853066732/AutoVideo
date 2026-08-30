@@ -30,6 +30,8 @@ function authorizedInput(id: string) {
     creatorHandle: "@cat-home",
     rightsBasis: "authorized" as const,
     rightsNote: "作者邮件授权",
+    majorCategory: "animal_pet",
+    minorCategory: "猫",
   };
 }
 
@@ -59,7 +61,7 @@ test("同一来源链接重复导入会返回同一候选而不重复写入", ()
   assert.equal(getAnimalDashboardSnapshot().candidates.length, 1);
 });
 
-test("权利依据未知的素材不能审核通过", () => {
+test("内部镜像站素材无需权利说明即可审核通过", () => {
   const candidate = importAnimalCandidate({
     sourceUrl: "https://www.tiktok.com/@kitten/video/741234567890",
     title: "小猫打哈欠",
@@ -68,9 +70,7 @@ test("权利依据未知的素材不能审核通过", () => {
     rightsNote: "",
   }).candidate;
 
-  assert.throws(() => reviewAnimalCandidate(candidate.id, "approve"), /权利依据/);
-  assert.equal(getAnimalCandidate(candidate.id)?.status, "review_pending");
-  assert.equal(reviewAnimalCandidate(candidate.id, "reject").status, "rejected");
+  assert.equal(reviewAnimalCandidate(candidate.id, "approve").status, "approved");
 });
 
 test("下载素材会保存媒体信息并拒绝相同文件指纹", () => {
@@ -96,7 +96,7 @@ test("下载素材会保存媒体信息并拒绝相同文件指纹", () => {
   assert.equal(getAnimalCandidate(second.id)?.asset, undefined);
 });
 
-test("剪辑项目校验素材状态、片段边界、总时长和片段数量", () => {
+test("剪辑项目校验素材状态、片段边界和片段数量", () => {
   const one = approveWithAsset("project-one", "b".repeat(64), 40);
   const two = approveWithAsset("project-two", "c".repeat(64), 40);
   const project = createAnimalEditProject({
@@ -119,16 +119,21 @@ test("剪辑项目校验素材状态、片段边界、总时长和片段数量",
     }),
     /素材时长/,
   );
-  assert.throws(
-    () => createAnimalEditProject({
-      title: "过长",
-      items: [
-        { candidateId: one.id, inSeconds: 0, outSeconds: 31 },
-        { candidateId: two.id, inSeconds: 0, outSeconds: 31 },
-      ],
-    }),
-    /60 秒/,
-  );
+  const fullLength = createAnimalEditProject({
+    title: "完整素材",
+    items: [
+      { candidateId: one.id, inSeconds: 0, outSeconds: 40 },
+      { candidateId: two.id, inSeconds: 0, outSeconds: 40 },
+    ],
+  });
+  assert.equal(fullLength.items.reduce((sum, item) => sum + item.outSeconds - item.inSeconds, 0), 80);
+  const dog = importAnimalCandidate({ ...authorizedInput("project-dog"), majorCategory: "animal_pet", minorCategory: "狗" }).candidate;
+  reviewAnimalCandidate(dog.id, "approve");
+  recordAnimalAsset(dog.id, { localPath: `data/animal-media/${dog.id}/source.mp4`, sha256: "d".repeat(64),
+    durationSeconds: 10, width: 1080, height: 1920, hasAudio: true, fileSizeBytes: 100 });
+  assert.throws(() => createAnimalEditProject({ title: "禁止猫狗混剪", items: [
+    { candidateId: one.id, inSeconds: 0, outSeconds: 5 }, { candidateId: dog.id, inSeconds: 0, outSeconds: 5 },
+  ] }), /同一类型/);
   assert.throws(
     () => createAnimalEditProject({ title: "没有素材", items: [] }),
     /一到五段/,

@@ -42,6 +42,7 @@ function createDownloadedCandidate(externalId: string, sha: string) {
     creatorHandle: "@animal-home",
     rightsBasis: "authorized",
     rightsNote: "作者书面授权用于二次剪辑",
+    majorCategory: "animal_pet", minorCategory: "猫",
   }).candidate;
   reviewAnimalCandidate(candidate.id, "approve");
   const directory = path.join(assetRoot, candidate.id);

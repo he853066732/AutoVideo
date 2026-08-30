@@ -65,6 +65,19 @@ test("推荐流在截图前按来源配置的最低热度跳过低热度视频",
   assert.equal(result.items.length, 1);
   assert.equal(result.items[0]?.title, "高热度");
   assert.equal(result.items[0]?.popularity, 12_000);
+  assert.deepEqual(result.skipped, { "低于最低点赞数": 1 });
+});
+
+test("未读取到点赞数时不能当作零热度刷走", async () => {
+  await assert.rejects(collectTikTokFeedObservations({ maxVideos: 2, minimumPopularity: 1000 }, {
+    next: async () => ({ sourceUrl: "https://www.tiktok.com/@test/video/741234567890", title: "尚未加载", creatorName: "test", frames: [] }),
+  }), /未读取到点赞数/);
+});
+
+test("视频身份没有变化时只滚动一次并报告失败", async () => {
+  let wheels = 0;
+  assert.equal(await advanceTikTokFeed({ identity: async () => "same", wheel: async () => { wheels++; }, wait: async () => undefined }), false);
+  assert.equal(wheels, 1);
 });
 
 test("推进推荐流使用滚轮并等待视频身份变化", async () => {

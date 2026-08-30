@@ -54,4 +54,12 @@ yarn-error.log*
 /.wrangler/
 /outputs/
 /work/
+/.tools/
 __pycache__/
+
+# Android / Gradle generated files and local configuration
+/android-uploader/.gradle/
+/android-uploader/**/build/
+/android-uploader/local.properties
+/android-uploader/.idea/
+*.iml

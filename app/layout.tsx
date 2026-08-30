@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "TikTok 视觉选片流水线",
-  description: "自动浏览 TikTok、视觉识别分类、素材入库并自动剪辑。",
+  description: "自动浏览 TikTok、过滤真实猫视频并逐条加入发布队列。",
 };
 
 export default function RootLayout({

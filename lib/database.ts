@@ -29,6 +29,8 @@ function initialize(db: DatabaseSync) {
       external_id TEXT NOT NULL,
       source_url TEXT NOT NULL,
       title TEXT NOT NULL,
+      chinese_title TEXT,
+      chinese_description TEXT,
       creator_name TEXT NOT NULL,
       creator_handle TEXT,
       rights_basis TEXT NOT NULL,
@@ -40,6 +42,12 @@ function initialize(db: DatabaseSync) {
       discovery_score REAL,
       popularity INTEGER,
       visual_labels_json TEXT,
+      major_category TEXT,
+      minor_category TEXT,
+      content_tags_json TEXT,
+      scene_tags_json TEXT,
+      format_tags_json TEXT,
+      compilation_type TEXT,
       thumbnail_url TEXT,
       published_at TEXT,
       last_discovered_at TEXT,
@@ -167,6 +175,23 @@ function initialize(db: DatabaseSync) {
 
     CREATE INDEX IF NOT EXISTS idx_animal_candidates_status
       ON animal_media_candidates(status, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS animal_browse_logs (
+      id TEXT PRIMARY KEY,
+      created_at TEXT NOT NULL,
+      payload_json TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_animal_browse_logs_created ON animal_browse_logs(created_at DESC);
+    INSERT OR IGNORE INTO animal_browse_logs (id, created_at, payload_json)
+    SELECT 'legacy-' || o.id, o.created_at, json_object(
+      'id', 'legacy-' || o.id, 'sourceId', s.source_id, 'createdAt', o.created_at, 'updatedAt', o.created_at,
+      'sourceUrl', o.source_url, 'title', o.title, 'description', o.title, 'creatorName', o.creator_name,
+      'evidenceFrames', json(o.evidence_frames_json), 'status', 'historical',
+      'reason', '历史记录：仅保留当时的截图和标签，完整模型结果及点赞状态未记录。',
+      'likeAction', 'unknown', 'candidateId', o.candidate_id, 'labels', json(o.labels_json))
+    FROM animal_video_observations o JOIN animal_feed_sessions s ON s.id = o.session_id
+    WHERE NOT EXISTS (SELECT 1 FROM animal_browse_logs b WHERE b.id NOT LIKE 'legacy-%' AND json_extract(b.payload_json, '$.sourceUrl') = o.source_url
+      AND json_extract(b.payload_json, '$.candidateId') = o.candidate_id);
     CREATE INDEX IF NOT EXISTS idx_animal_projects_status
       ON animal_edit_projects(status, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_animal_discovery_sources_due
@@ -177,6 +202,49 @@ function initialize(db: DatabaseSync) {
       ON animal_feed_sessions(source_id, started_at DESC);
     CREATE INDEX IF NOT EXISTS idx_animal_video_observations_session
       ON animal_video_observations(session_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS publishing_tasks (
+      id TEXT PRIMARY KEY,
+      platform TEXT NOT NULL,
+      video_path TEXT NOT NULL,
+      source_url TEXT,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      tags_json TEXT NOT NULL DEFAULT '[]',
+      status TEXT NOT NULL,
+      device_id TEXT,
+      last_step TEXT,
+      last_error TEXT,
+      claimed_at TEXT,
+      finished_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_publishing_tasks_queue
+      ON publishing_tasks(status, created_at ASC);
+  `);
+
+  const publishingColumns = new Set(
+    (db.prepare("PRAGMA table_info(publishing_tasks)").all() as { name: string }[])
+      .map((column) => column.name),
+  );
+  if (!publishingColumns.has("source_url")) {
+    db.exec("ALTER TABLE publishing_tasks ADD COLUMN source_url TEXT");
+  }
+  db.exec(`
+    UPDATE publishing_tasks
+    SET source_url = (
+      SELECT candidate.source_url
+      FROM animal_media_assets asset
+      JOIN animal_media_candidates candidate ON candidate.id = asset.candidate_id
+      WHERE instr(publishing_tasks.video_path, candidate.id) > 0
+      LIMIT 1
+    )
+    WHERE source_url IS NULL
+      AND EXISTS (
+        SELECT 1 FROM animal_media_candidates candidate
+        WHERE instr(publishing_tasks.video_path, candidate.id) > 0
+      );
   `);
 
   const candidateColumns = new Set(
@@ -189,6 +257,14 @@ function initialize(db: DatabaseSync) {
     ["discovery_score", "REAL"],
     ["popularity", "INTEGER"],
     ["visual_labels_json", "TEXT"],
+    ["chinese_title", "TEXT"],
+    ["chinese_description", "TEXT"],
+    ["major_category", "TEXT"],
+    ["minor_category", "TEXT"],
+    ["content_tags_json", "TEXT"],
+    ["scene_tags_json", "TEXT"],
+    ["format_tags_json", "TEXT"],
+    ["compilation_type", "TEXT"],
     ["thumbnail_url", "TEXT"],
     ["published_at", "TEXT"],
     ["last_discovered_at", "TEXT"],
@@ -199,6 +275,7 @@ function initialize(db: DatabaseSync) {
       db.exec(`ALTER TABLE animal_media_candidates ADD COLUMN ${column} ${definition}`);
     }
   }
+  db.exec("CREATE INDEX IF NOT EXISTS idx_animal_candidates_compilation_type ON animal_media_candidates(compilation_type, status, created_at DESC)");
 
   const sourceColumns = new Set(
     (db.prepare("PRAGMA table_info(animal_discovery_sources)").all() as { name: string }[])
@@ -207,6 +284,7 @@ function initialize(db: DatabaseSync) {
   for (const [column, definition] of [
     ["failure_count", "INTEGER NOT NULL DEFAULT 0"],
     ["minimum_popularity", "INTEGER NOT NULL DEFAULT 0"],
+    ["auto_like_categories_json", "TEXT NOT NULL DEFAULT '[]'"],
   ] as Array<[string, string]>) {
     if (!sourceColumns.has(column)) {
       db.exec(`ALTER TABLE animal_discovery_sources ADD COLUMN ${column} ${definition}`);

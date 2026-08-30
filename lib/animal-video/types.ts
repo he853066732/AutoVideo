@@ -95,6 +95,8 @@ export interface AnimalMediaCandidate {
   externalId: string;
   sourceUrl: string;
   title: string;
+  chineseTitle?: string;
+  chineseDescription?: string;
   creatorName: string;
   creatorHandle?: string;
   rightsBasis: AnimalRightsBasis;
@@ -109,6 +111,12 @@ export interface AnimalMediaCandidate {
   discoveryScore?: number;
   popularity?: number;
   visualLabels?: string[];
+  majorCategory?: string;
+  minorCategory?: string;
+  contentTags?: string[];
+  sceneTags?: string[];
+  formatTags?: string[];
+  compilationType?: string;
   thumbnailUrl?: string;
   publishedAt?: string;
   lastDiscoveredAt?: string;
@@ -124,6 +132,7 @@ export interface AnimalDiscoverySource {
   intervalMinutes: number;
   maxResults: number;
   minimumPopularity: number;
+  autoLikeCategories: string[];
   priority: number;
   status: AnimalDiscoverySourceStatus;
   lastCursor?: string;
